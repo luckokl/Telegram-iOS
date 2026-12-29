@@ -40,9 +40,19 @@ jobs:
           SOURCE_DIR=/Users/Shared/telegram-ios
           BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
           cd $SOURCE_DIR
-          sed -i '' '52s/False/True/' build-system/Make/Make.py
           sed -i '' 's/dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6/14c9bcb01303b38192e0e2895051c1bcf19bf89d7e416f5aeeeb48b6b624cfbf/' versions.json
           sed -i '' 's|lean-4.34.1-darwin_aarch64.tar.zst|lean-4.34.1-darwin.tar.zst|; s|65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866|c2fee70250444e46c1106a27bddfef948d1e563eef431eaac05bb946b2f73d3a|; s|lean-4.34.1-darwin_aarch64|lean-4.34.1-darwin|; s|wasi-sdk-33.0-arm64-macos|wasi-sdk-33.0-x86_64-macos|g; s|85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78|18f3f201ba9734e6a4455b0b6410690395a55e9ffa9f6f5066f66083a94b93b3|' MODULE.bazel
+          python3 - << 'PYEOF'
+          import subprocess, plistlib, datetime, glob, os
+          subprocess.run(['openssl','pkcs12','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/cert.pem','-clcerts','-nokeys'],check=True)
+          subprocess.run(['openssl','pkcs12','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/key.pem','-nocerts','-nodes'],check=True)
+          for f in glob.glob('build-system/fake-codesigning/profiles/*.mobileprovision'):
+              raw=subprocess.run(['openssl','smime','-verify','-inform','DER','-in',f,'-noverify'],capture_output=True,check=True).stdout
+              d=plistlib.loads(raw); d['ExpirationDate']=datetime.datetime(2030,10,30,17,6,30)
+              open('/tmp/p.plist','wb').write(plistlib.dumps(d))
+              subprocess.run(['openssl','smime','-sign','-binary','-in','/tmp/p.plist','-signer','/tmp/cert.pem','-inkey','/tmp/key.pem','-outform','DER','-out',f,'-nodetach'],check=True)
+              print('regen',f)
+          PYEOF
           BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
           export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;print(json.load(sys.stdin)["app"])')
           export COMMIT_COUNT=$(git rev-list --count HEAD)
@@ -50,7 +60,7 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
-            --bazelArguments="--//Telegram:disableProvisioningProfiles" --overrideXcodeVersion --overrideBazelVersion \
+--overrideXcodeVersion --overrideBazelVersion \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
             build \
             --configurationPath="build-system/appstore-configuration.json" \
