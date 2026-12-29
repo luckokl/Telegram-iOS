@@ -16,6 +16,7 @@ jobs:
           XCODE_PATH=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$XCODE_PATH" ]; then sudo xcode-select -s "$XCODE_PATH/Contents/Developer"; fi
           xcodebuild -version; sw_vers; df -h /
+          xcodebuild -downloadComponent MetalToolchain || true
       - name: Create canonical source directory
         run: |
           sudo mkdir -p /Users/Shared
