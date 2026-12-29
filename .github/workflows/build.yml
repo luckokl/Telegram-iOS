@@ -36,13 +36,13 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
-            --overrideXcodeVersion --overrideBazelVersion \
+            --disableProvisioningProfiles --overrideXcodeVersion --overrideBazelVersion \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
             build \
             --configurationPath="build-system/appstore-configuration.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
-            --buildNumber="$BUILD_NUMBER" --disableProvisioningProfiles
+            --buildNumber="$BUILD_NUMBER"
           mkdir -p /tmp/artifacts
           find bazel-out -name 'Telegram.ipa' -exec cp {} /tmp/artifacts/ \; -print
           ls -lh /tmp/artifacts/
