@@ -59,7 +59,7 @@ jobs:
           import re
           for fn,ret in [('submodules/Display/Source/ReservedArea.swift','[]'),('submodules/Display/Source/WindowContent.swift','nil')]:
               s=open(fn).read()
-              s=re.sub(r'if #available\(iOS 27\.1, \*\) \{[^}]*\}', 'return '+ret, s)
+              s=re.sub(r'if #available\(iOS 27\.1, \*\) \{[^}]*\}\s*return [^\n]*', 'return '+ret, s)
               open(fn,'w').write(s); print(fn)
           PYEOF2
           BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
