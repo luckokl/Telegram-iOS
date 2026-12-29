@@ -228,16 +228,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
-        if !showNewsTab {
-            controllers.append(contactsController)
-        }
-        
-        if showCallsTab {
-            controllers.append(callListController)
-        }
-        if showNewsTab {
-            controllers.append(newsController)
-        }
+        // Contacts/Calls/News tabs removed: only Chats and Settings.
         controllers.append(chatListController)
         
         var restoreSettignsController: (ViewController & SettingsController)?
@@ -286,15 +277,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
-        if !showNewsTab {
-            controllers.append(self.contactsController!)
-        }
-        if showCallsTab {
-            controllers.append(self.callListController!)
-        }
-        if showNewsTab, let newsController = self.newsController {
-            controllers.append(newsController)
-        }
+        // Contacts/Calls/News tabs removed: only Chats and Settings.
         controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
 
