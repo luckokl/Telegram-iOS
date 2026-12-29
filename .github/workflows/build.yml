@@ -53,6 +53,13 @@ jobs:
               subprocess.run(['openssl','smime','-sign','-binary','-in','/tmp/p.plist','-signer','/tmp/cert.pem','-inkey','/tmp/key.pem','-outform','DER','-out',f,'-nodetach'],check=True)
               print('regen',f)
           PYEOF
+          python3 - << 'PYEOF2'
+          import re
+          for fn,ret in [('submodules/Display/Source/ReservedArea.swift','[]'),('submodules/Display/Source/WindowContent.swift','nil')]:
+              s=open(fn).read()
+              s=re.sub(r'if #available\(iOS 27\.1, \*\) \{[^}]*\}', 'return '+ret, s)
+              open(fn,'w').write(s); print(fn)
+          PYEOF2
           BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
           export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;print(json.load(sys.stdin)["app"])')
           export COMMIT_COUNT=$(git rev-list --count HEAD)
