@@ -34,6 +34,7 @@ jobs:
           export COMMIT_COUNT=$(git rev-list --count HEAD)
           export BUILD_NUMBER="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
+                    python3 -c "import glob; [open(f,'wb').write(open(f,'rb').read().replace(b'2026-10-30',b'2028-10-30')) for f in glob.glob('build-system/fake-codesigning/profiles/*')]"
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --overrideXcodeVersion --overrideBazelVersion \
