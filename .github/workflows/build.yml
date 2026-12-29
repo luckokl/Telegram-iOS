@@ -44,8 +44,8 @@ jobs:
           sed -i '' 's|lean-4.34.1-darwin_aarch64.tar.zst|lean-4.34.1-darwin.tar.zst|; s|65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866|c2fee70250444e46c1106a27bddfef948d1e563eef431eaac05bb946b2f73d3a|; s|lean-4.34.1-darwin_aarch64|lean-4.34.1-darwin|; s|wasi-sdk-33.0-arm64-macos|wasi-sdk-33.0-x86_64-macos|g; s|85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78|18f3f201ba9734e6a4455b0b6410690395a55e9ffa9f6f5066f66083a94b93b3|' MODULE.bazel
           python3 - << 'PYEOF'
           import subprocess, plistlib, datetime, glob, os
-          subprocess.run(['openssl','pkcs12','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/cert.pem','-clcerts','-nokeys'],check=True)
-          subprocess.run(['openssl','pkcs12','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/key.pem','-nocerts','-nodes'],check=True)
+          subprocess.run(['openssl','pkcs12','-legacy','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/cert.pem','-clcerts','-nokeys'],check=True)
+          subprocess.run(['openssl','pkcs12','-legacy','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/key.pem','-nocerts','-nodes'],check=True)
           for f in glob.glob('build-system/fake-codesigning/profiles/*.mobileprovision'):
               raw=subprocess.run(['openssl','smime','-verify','-inform','DER','-in',f,'-noverify'],capture_output=True,check=True).stdout
               d=plistlib.loads(raw); d['ExpirationDate']=datetime.datetime(2030,10,30,17,6,30)
