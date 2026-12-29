@@ -1,0 +1,86 @@
+name: Build Compact Telegram 15
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: '1'
+      - name: Submodules shallow
+        run: |
+          git config --global protocol.version 2
+          for i in 1 2 3; do git submodule update --init --recursive --depth 1 --jobs 8 && break || sleep 20; done
+          git submodule status --recursive | head -30
+      - name: Xcode version
+        run: |
+          ls /Applications | grep -i xcode || true
+          XCODE_PATH=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XCODE_PATH" ]; then sudo xcode-select -s "$XCODE_PATH/Contents/Developer"; fi
+          xcodebuild -version; sw_vers; df -h /
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> $GITHUB_ENV
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun metal -v
+      - uses: actions/cache@v4
+        with:
+          path: /private/var/tmp/_bazel_containerhost
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-xcode26.6-bazel9.2.0-${{ github.sha }}
+          restore-keys: bazel-${{ runner.os }}-${{ runner.arch }}-xcode26.6-bazel9.2.0-
+      - name: Create canonical source directory
+        run: |
+          sudo mkdir -p /Users/Shared
+          cp -R $GITHUB_WORKSPACE /Users/Shared/
+          mv /Users/Shared/$(basename $GITHUB_WORKSPACE) /Users/Shared/telegram-ios
+      - name: Build the App
+        run: |
+          set -x
+          SOURCE_DIR=/Users/Shared/telegram-ios
+          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
+          cd $SOURCE_DIR
+          if [ "$(uname -m)" = "x86_64" ]; then
+          sed -i '' 's/dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6/14c9bcb01303b38192e0e2895051c1bcf19bf89d7e416f5aeeeb48b6b624cfbf/' versions.json
+          sed -i '' 's|lean-4.34.1-darwin_aarch64.tar.zst|lean-4.34.1-darwin.tar.zst|; s|65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866|c2fee70250444e46c1106a27bddfef948d1e563eef431eaac05bb946b2f73d3a|; s|lean-4.34.1-darwin_aarch64|lean-4.34.1-darwin|; s|wasi-sdk-33.0-arm64-macos|wasi-sdk-33.0-x86_64-macos|g; s|85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78|18f3f201ba9734e6a4455b0b6410690395a55e9ffa9f6f5066f66083a94b93b3|' MODULE.bazel
+          fi
+          python3 - << 'PYEOF'
+          import subprocess, plistlib, datetime, glob, os
+          subprocess.run(['openssl','pkcs12','-legacy','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/cert.pem','-clcerts','-nokeys'],check=True)
+          subprocess.run(['openssl','pkcs12','-legacy','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/key.pem','-nocerts','-nodes'],check=True)
+          for f in glob.glob('build-system/fake-codesigning/profiles/*.mobileprovision'):
+              raw=subprocess.run(['openssl','smime','-verify','-inform','DER','-in',f,'-noverify'],capture_output=True,check=True).stdout
+              d=plistlib.loads(raw); d['ExpirationDate']=datetime.datetime(2030,10,30,17,6,30)
+              open('/tmp/p.plist','wb').write(plistlib.dumps(d))
+              subprocess.run(['openssl','smime','-sign','-binary','-in','/tmp/p.plist','-signer','/tmp/cert.pem','-inkey','/tmp/key.pem','-outform','DER','-out',f,'-nodetach'],check=True)
+              print('regen',f)
+          PYEOF
+          python3 - << 'PYEOF2'
+          import re
+          for fn,ret in [('submodules/Display/Source/ReservedArea.swift','[]'),('submodules/Display/Source/WindowContent.swift','nil')]:
+              s=open(fn).read()
+              s=re.sub(r'if #available\(iOS 27\.1, \*\) \{[^}]*\}', 'return '+ret, s)
+              open(fn,'w').write(s); print(fn)
+          PYEOF2
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;print(json.load(sys.stdin)["app"])')
+          export COMMIT_COUNT=$(git rev-list --count HEAD)
+          export BUILD_NUMBER="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion --overrideBazelVersion \
+            --bazelUserRoot="$BAZEL_USER_ROOT" \
+            build \
+            --configurationPath="build-system/appstore-configuration.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER"
+          mkdir -p /tmp/artifacts
+          find bazel-out -name 'Telegram.ipa' -exec cp {} /tmp/artifacts/ \; -print
+          ls -lh /tmp/artifacts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Telegram-compact-ipa
+          path: /tmp/artifacts/Telegram.ipa
+          if-no-files-found: error
