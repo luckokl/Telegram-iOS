@@ -8,8 +8,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: 'recursive'
-          fetch-depth: '0'
+          fetch-depth: '1'
+      - name: Submodules shallow
+        run: |
+          git config --global protocol.version 2
+          for i in 1 2 3; do git submodule update --init --recursive --depth 1 --jobs 8 && break || sleep 20; done
+          git submodule status --recursive | head -30
       - name: Xcode version
         run: |
           ls /Applications | grep -i xcode || true
