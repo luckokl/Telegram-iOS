@@ -1,0 +1,57 @@
+workflows:
+  telegram-compact:
+    name: Build Compact Telegram
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: 27.1
+    cache:
+      cache_paths:
+        - /private/var/tmp/_bazel_containerhost
+    scripts:
+      - name: Submodules shallow
+        script: |
+          git config --global protocol.version 2
+          for i in 1 2 3; do git submodule update --init --recursive --depth 1 --jobs 8 && break || sleep 20; done
+          git submodule status --recursive | head -30
+      - name: Xcode and Metal Toolchain
+        script: |
+          xcodebuild -version; sw_vers; df -h /
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun metal -v
+      - name: Build the App
+        script: |
+          set -x
+          mkdir -p /Users/Shared
+          rm -rf /Users/Shared/telegram-ios
+          cp -R "$CM_BUILD_DIR" /Users/Shared/telegram-ios
+          cd /Users/Shared/telegram-ios
+          python3 - << 'PYEOF'
+          import subprocess, plistlib, datetime, glob
+          subprocess.run(['openssl','pkcs12','-legacy','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/cert.pem','-clcerts','-nokeys'],check=True)
+          subprocess.run(['openssl','pkcs12','-legacy','-in','build-system/fake-codesigning/certs/SelfSigned.p12','-passin','pass:','-out','/tmp/key.pem','-nocerts','-nodes'],check=True)
+          for f in glob.glob('build-system/fake-codesigning/profiles/*.mobileprovision'):
+              raw=subprocess.run(['openssl','smime','-verify','-inform','DER','-in',f,'-noverify'],capture_output=True,check=True).stdout
+              d=plistlib.loads(raw); d['ExpirationDate']=datetime.datetime(2030,10,30,17,6,30)
+              open('/tmp/p.plist','wb').write(plistlib.dumps(d))
+              subprocess.run(['openssl','smime','-sign','-binary','-in','/tmp/p.plist','-signer','/tmp/cert.pem','-inkey','/tmp/key.pem','-outform','DER','-out',f,'-nodetach'],check=True)
+              print('regen',f)
+          PYEOF
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          BUILD_NUMBER="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion --overrideBazelVersion \
+            --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
+            build \
+            --configurationPath="build-system/appstore-configuration.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER"
+          mkdir -p "$CM_BUILD_DIR/artifacts"
+          find bazel-out -name 'Telegram.ipa' -exec cp {} "$CM_BUILD_DIR/artifacts/" \; -print
+          ls -lh "$CM_BUILD_DIR/artifacts/"
+    artifacts:
+      - artifacts/Telegram.ipa
