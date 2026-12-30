@@ -1,10 +1,13 @@
 name: Build Compact Telegram
 on:
   workflow_dispatch:
+concurrency:
+  group: build-compact-telegram
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: macos-26-intel
-    timeout-minutes: 350
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
