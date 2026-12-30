@@ -65,7 +65,9 @@ workflows:
             --configuration=release_arm64 \
             --buildNumber="$BUILD_NUMBER"
           mkdir -p "$CM_BUILD_DIR/artifacts"
-          find bazel-out -name 'Telegram.ipa' -exec cp {} "$CM_BUILD_DIR/artifacts/" \; -print
+          ls -lh bazel-bin/Telegram/Telegram.ipa
+          cp bazel-bin/Telegram/Telegram.ipa "$CM_BUILD_DIR/artifacts/"
           ls -lh "$CM_BUILD_DIR/artifacts/"
+          test -f "$CM_BUILD_DIR/artifacts/Telegram.ipa"
     artifacts:
       - artifacts/Telegram.ipa
