@@ -5,6 +5,8 @@ workflows:
     max_build_duration: 120
     environment:
       xcode: 27.1
+      vars:
+        PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
     cache:
       cache_paths:
         - /private/var/tmp/_bazel_containerhost
@@ -20,8 +22,15 @@ workflows:
           export DEVELOPER_DIR="$(xcode-select -p)"
           xcodebuild -downloadComponent MetalToolchain
           xcrun metal -v
+      - name: Install ccache
+        script: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+          which sysctl; sysctl -n hw.ncpu || true
+          brew install ccache || true
+          which ccache || echo no-ccache
       - name: Build the App
         script: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
           set -x
           mkdir -p /Users/Shared
           rm -rf /Users/Shared/telegram-ios
