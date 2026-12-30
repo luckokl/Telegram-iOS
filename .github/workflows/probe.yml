@@ -1,0 +1,19 @@
+name: Probe
+on:
+  workflow_dispatch:
+concurrency:
+  group: probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sw_vers; uname -m; df -h /
+          ls /Applications | grep -i xcode || true
+          XCODE_PATH=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XCODE_PATH" ]; then sudo xcode-select -s "$XCODE_PATH/Contents/Developer"; fi
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain || true
+          xcrun metal -v || true
