@@ -2291,7 +2291,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 }
             }
             
-            var avatarDiameter = min(40.0, floor(item.presentationData.fontSize.baseDisplaySize * 40.0 / 17.0))
+            let compactDivisor = CGFloat(min(2.0, max(1.0, UserDefaults.standard.double(forKey: "compactListDivisor") == 0 ? 1.5 : UserDefaults.standard.double(forKey: "compactListDivisor"))))
+            var avatarDiameter = min(60.0 / compactDivisor, floor(item.presentationData.fontSize.baseDisplaySize * (60.0 / compactDivisor) / 17.0))
             
             if case let .peer(peerData) = item.content, let customMessageListData = peerData.customMessageListData, customMessageListData.commandPrefix != nil {
                 avatarDiameter = 40.0
@@ -2871,7 +2872,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             let enableChatListPhotos = true
             
             // if changed, adjust setupItem accordingly
-            var avatarDiameter = min(40.0, floor(item.presentationData.fontSize.baseDisplaySize * 40.0 / 17.0))
+            let compactDivisor = CGFloat(min(2.0, max(1.0, UserDefaults.standard.double(forKey: "compactListDivisor") == 0 ? 1.5 : UserDefaults.standard.double(forKey: "compactListDivisor"))))
+            var avatarDiameter = min(60.0 / compactDivisor, floor(item.presentationData.fontSize.baseDisplaySize * (60.0 / compactDivisor) / 17.0))
             let avatarLeftEdgeInset: CGFloat = item.useCommunityViewLayout ? 10.0 : 16.0
             let avatarLeftInset: CGFloat
             
@@ -4475,7 +4477,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         
             // Compact chat list (Swiftgram-style): shrink row height in layout.
             if !(item.isSideListCompactPeerRow || (item.interaction.isSideListMode && item.interaction.isInlineMode)) {
-                itemHeight = max(48.0, floor(itemHeight / 1.5))
+                let compactDivisor = CGFloat(min(2.0, max(1.0, UserDefaults.standard.double(forKey: "compactListDivisor") == 0 ? 1.5 : UserDefaults.standard.double(forKey: "compactListDivisor"))))
+                itemHeight = max(38.0, floor(itemHeight / compactDivisor))
             }
             // A side-list row centers its title and preview between the paddings.
             let sideListContentOffset: CGFloat = (item.isSideListCompactPeerRow || (item.interaction.isSideListMode && item.interaction.isInlineMode)) ? 4.0 : 0.0
@@ -5088,7 +5091,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     let rightAccessoryVerticalOffset: CGFloat = floorToScreenPixels(-4.0 * min(1.0, item.presentationData.fontSize.itemListBaseFontSize / 17.0))
                     var nextBadgeX: CGFloat = contentRect.maxX
                     if let _ = currentBadgeBackgroundImage {
-                        let badgeFrame = CGRect(x: nextBadgeX - badgeLayout.width, y: contentRect.maxY - badgeLayout.height + rightAccessoryVerticalOffset, width: badgeLayout.width, height: badgeLayout.height)
+                        let badgeFrame = CGRect(x: nextBadgeX - badgeLayout.width, y: max(contentRect.maxY - badgeLayout.height + rightAccessoryVerticalOffset, dateFrame.maxY + 2.0), width: badgeLayout.width, height: badgeLayout.height)
                         
                         transition.updateFrame(node: strongSelf.badgeNode, frame: badgeFrame)
                         nextBadgeX -= badgeLayout.width + 6.0
@@ -5100,7 +5103,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     }
                     
                     if currentMentionBadgeImage != nil || currentBadgeBackgroundImage != nil {
-                        let badgeFrame = CGRect(x: nextBadgeX - mentionBadgeLayout.width, y: contentRect.maxY - mentionBadgeLayout.height + rightAccessoryVerticalOffset, width: mentionBadgeLayout.width, height: mentionBadgeLayout.height)
+                        let badgeFrame = CGRect(x: nextBadgeX - mentionBadgeLayout.width, y: max(contentRect.maxY - mentionBadgeLayout.height + rightAccessoryVerticalOffset, dateFrame.maxY + 2.0), width: mentionBadgeLayout.width, height: mentionBadgeLayout.height)
                         
                         transition.updateFrame(node: strongSelf.mentionBadgeNode, frame: badgeFrame)
                         nextBadgeX -= mentionBadgeLayout.width + 6.0
