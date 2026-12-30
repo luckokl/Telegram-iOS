@@ -144,6 +144,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     case sendWithCmdEnter(PresentationTheme, String, Bool)
     case showNextMediaOnTap(PresentationTheme, String, Bool)
     case showNextMediaOnTapInfo(PresentationTheme, String)
+    case compactList(PresentationTheme, String, String)
     
     var section: ItemListSectionId {
         switch self {
@@ -151,7 +152,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
                 return ThemeSettingsControllerSection.chatPreview.rawValue
             case .bubbleMode, .autoNight, .autoNightTheme:
                 return ThemeSettingsControllerSection.nightMode.rawValue
-            case .textSize, .bubbleSettings:
+            case .textSize, .bubbleSettings, .compactList:
                 return ThemeSettingsControllerSection.message.rawValue
             case .iconHeader, .iconItem:
                 return ThemeSettingsControllerSection.icon.rawValue
@@ -202,6 +203,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
             return 17
         case .showNextMediaOnTapInfo:
             return 18
+        case .compactList:
+            return 19
         }
     }
     
@@ -321,6 +324,12 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .compactList(lhsTheme, lhsText, lhsValue):
+                if case let .compactList(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
         }
     }
     
@@ -411,6 +420,13 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
                 }, tag: ThemeSettingsEntryTag.tapForNextMedia)
             case let .showNextMediaOnTapInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .compactList(_, text, value):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: nil, title: text, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                    let current = UserDefaults.standard.double(forKey: "compactListDivisor") == 0 ? 1.5 : UserDefaults.standard.double(forKey: "compactListDivisor")
+                    let steps = [1.0, 1.25, 1.5, 1.75, 2.0]
+                    let next = steps.first(where: { $0 > current + 0.01 }) ?? 1.0
+                    UserDefaults.standard.set(next, forKey: "compactListDivisor")
+                })
         }
     }
 }
@@ -504,6 +520,8 @@ private func themeSettingsControllerEntries(
     }
     entries.append(.textSize(presentationData.theme, strings.Appearance_TextSizeSetting, textSizeValue))
     entries.append(.bubbleSettings(presentationData.theme, strings.Appearance_BubbleCornersSetting, ""))
+    let compactDivisorValue = UserDefaults.standard.double(forKey: "compactListDivisor") == 0 ? 1.5 : UserDefaults.standard.double(forKey: "compactListDivisor")
+    entries.append(.compactList(presentationData.theme, "Compact Chat List", String(format: "%.2fx", compactDivisorValue)))
     entries.append(.powerSaving)
     entries.append(.stickersAndEmoji)
     
