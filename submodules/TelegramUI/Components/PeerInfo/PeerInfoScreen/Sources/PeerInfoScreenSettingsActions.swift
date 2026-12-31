@@ -154,6 +154,16 @@ extension PeerInfoScreenNode {
             push(controller)
         case .dataAndStorage:
             push(dataAndStorageController(context: self.context))
+        case .downloads:
+            push(dataAndStorageController(context: self.context))
+        case .utilities:
+            self.controller?.present(textAlertController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, title: "实用工具", text: "", actions: [
+                TextAlertAction(type: .genericAction, title: "消息翻译 / 语言", action: { [weak self] in self?.openSettings(section: .language) }),
+                TextAlertAction(type: .genericAction, title: "聊天文件夹", action: { [weak self] in self?.openSettings(section: .chatFolders) }),
+                TextAlertAction(type: .genericAction, title: "隐私检测 / 隐私与安全", action: { [weak self] in self?.openSettings(section: .privacyAndSecurity) }),
+                TextAlertAction(type: .genericAction, title: "下载 / 自动下载与存储", action: { [weak self] in self?.openSettings(section: .downloads) }),
+                TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_Cancel, action: {})
+            ]), in: .window(.root))
         case .appearance:
             push(themeSettingsController(context: self.context))
         case .language:

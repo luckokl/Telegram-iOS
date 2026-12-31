@@ -38,6 +38,8 @@ enum SettingsDestination {
     case privacyAndSecurity
     case passwordSetup
     case dataAndStorage
+    case downloads
+    case utilities
     case appearance
     case language
     case premium
@@ -208,6 +210,16 @@ extension SettingsScreen {
             self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
         case .dataAndStorage:
             self.trimPush(dataAndStorageController(context: context))
+        case .downloads:
+            self.trimPush(dataAndStorageController(context: context))
+        case .utilities:
+            self.present(textAlertController(context: context, updatedPresentationData: nil, title: "实用工具", text: "", actions: [
+                TextAlertAction(type: .genericAction, title: "消息翻译 / 语言", action: { [weak self] in self?.openSettings(.language) }),
+                TextAlertAction(type: .genericAction, title: "聊天文件夹", action: { [weak self] in self?.openSettings(.chatFolders) }),
+                TextAlertAction(type: .genericAction, title: "隐私检测 / 隐私与安全", action: { [weak self] in self?.openSettings(.privacyAndSecurity) }),
+                TextAlertAction(type: .genericAction, title: "下载 / 自动下载与存储", action: { [weak self] in self?.openSettings(.downloads) }),
+                TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_Cancel, action: {})
+            ]), in: .window(.root))
         case .appearance:
             self.trimPush(themeSettingsController(context: context))
         case .language:

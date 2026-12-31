@@ -276,6 +276,12 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.Settings_ChatSettings, icon: PresentationResourcesSettings.dataAndStorage, action: {
         interaction.openSettings(.dataAndStorage)
     }))
+    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 7, text: "下载", icon: PresentationResourcesSettings.dataAndStorage, action: {
+        interaction.openSettings(.downloads)
+    }))
+    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 8, text: "实用工具", icon: PresentationResourcesSettings.tips, action: {
+        interaction.openSettings(.utilities)
+    }))
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 3, text: presentationData.strings.Settings_Appearance, icon: PresentationResourcesSettings.appearance, action: {
         interaction.openSettings(.appearance)
     }))
