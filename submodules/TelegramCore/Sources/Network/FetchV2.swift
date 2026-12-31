@@ -523,13 +523,15 @@ private final class FetchImpl {
             
             self.fastDownloads = network.engineKind == .rust
             if isStory {
-                self.defaultPartSize = downloadBoostPartSize(512 * 1024, fileSize: self.size)
+                // Stories bypass the download speed boost: keep the original
+                // 512KB part size and original pending-part counts.
+                self.defaultPartSize = 512 * 1024
             } else {
                 self.defaultPartSize = downloadBoostPartSize(128 * 1024, fileSize: self.size)
             }
             self.cdnPartSize = 128 * 1024
-            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : downloadBoostPendingParts(6)
-            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : downloadBoostPendingParts(6)
+            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : (isStory ? 6 : downloadBoostPendingParts(6))
+            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : (isStory ? 6 : downloadBoostPendingParts(6))
             
             // The resource id tells concurrent downloads apart; an Api value prints only its constructor name.
             self.loggingIdentifier = resource.id.stringRepresentation
