@@ -365,6 +365,10 @@ struct SettingsRowsKey: Equatable {
             return "powerSaving"
         case .stars:
             return "stars"
+        case .downloads:
+            return "downloads"
+        case .utilities:
+            return "utilities"
         default:
             return "\(row)"
         }
