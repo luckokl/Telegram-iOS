@@ -222,6 +222,9 @@ extension SettingsScreen {
                 TextAlertAction(type: .genericAction, title: "隐私检测 / 隐私与安全", action: { [weak self] in self?.openSettings(.privacyAndSecurity) }),
                 TextAlertAction(type: .genericAction, title: "聊天文件夹", action: { [weak self] in self?.openSettings(.chatFolders) }),
                 TextAlertAction(type: .genericAction, title: "视频 / 音乐 / 文件（已收藏）", action: { [weak self] in self?.openSettings(.savedMessages) }),
+                TextAlertAction(type: .genericAction, title: "下载加速：最大（默认）", action: { UserDefaults.standard.set("maximum", forKey: "downloadSpeedBoost") }),
+                TextAlertAction(type: .genericAction, title: "下载加速：中等", action: { UserDefaults.standard.set("medium", forKey: "downloadSpeedBoost") }),
+                TextAlertAction(type: .genericAction, title: "下载加速：关", action: { UserDefaults.standard.set("none", forKey: "downloadSpeedBoost") }),
                 TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_Cancel, action: {})
             ]), in: .window(.root))
         case .appearance:

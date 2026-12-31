@@ -5,6 +5,25 @@ import MtProtoKit
 import RangeSet
 internal import TelegramApi
 
+
+// Download speed boost (ported from Swiftgram SGSimpleSettings):
+// larger part size + more pending parts. Default maximum.
+private func downloadBoostPartSize(_ defaultSize: Int64, fileSize: Int64?) -> Int64 {
+    if let fileSize, fileSize <= 1024 * 1024 { return defaultSize }
+    switch UserDefaults.standard.string(forKey: "downloadSpeedBoost") ?? "maximum" {
+    case "medium": return 512 * 1024
+    case "maximum": return 1024 * 1024
+    default: return defaultSize
+    }
+}
+private func downloadBoostPendingParts(_ defaultCount: Int) -> Int {
+    switch UserDefaults.standard.string(forKey: "downloadSpeedBoost") ?? "maximum" {
+    case "medium": return 8
+    case "maximum": return 12
+    default: return defaultCount
+    }
+}
+
 private let possiblePartLengths: [Int64] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576]
 
 private func alignPartFetchRange(partRange: Range<Int64>, minPartSize: Int64, maxPartSize: Int64, alignment: Int64, boundaryLimit: Int64) -> (partRange: Range<Int64>, fetchRange: Range<Int64>) {
@@ -504,13 +523,13 @@ private final class FetchImpl {
             
             self.fastDownloads = network.engineKind == .rust
             if isStory {
-                self.defaultPartSize = 512 * 1024
+                self.defaultPartSize = downloadBoostPartSize(512 * 1024, fileSize: self.size)
             } else {
-                self.defaultPartSize = 128 * 1024
+                self.defaultPartSize = downloadBoostPartSize(128 * 1024, fileSize: self.size)
             }
             self.cdnPartSize = 128 * 1024
-            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : 6
-            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : 6
+            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : downloadBoostPendingParts(6)
+            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : downloadBoostPendingParts(6)
             
             // The resource id tells concurrent downloads apart; an Api value prints only its constructor name.
             self.loggingIdentifier = resource.id.stringRepresentation
