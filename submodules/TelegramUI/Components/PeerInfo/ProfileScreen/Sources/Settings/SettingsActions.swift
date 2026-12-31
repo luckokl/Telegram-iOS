@@ -215,9 +215,13 @@ extension SettingsScreen {
         case .utilities:
             self.present(textAlertController(context: context, updatedPresentationData: nil, title: "实用工具", text: "", actions: [
                 TextAlertAction(type: .genericAction, title: "消息翻译 / 语言", action: { [weak self] in self?.openSettings(.language) }),
-                TextAlertAction(type: .genericAction, title: "聊天文件夹", action: { [weak self] in self?.openSettings(.chatFolders) }),
+                TextAlertAction(type: .genericAction, title: "消息屏蔽 / 已屏蔽用户", action: { [weak self] in self?.openSettings(.privacyAndSecurity) }),
+                TextAlertAction(type: .genericAction, title: "下载加速 / 下载与存储", action: { [weak self] in self?.openSettings(.downloads) }),
+                TextAlertAction(type: .genericAction, title: "自定义 / 外观", action: { [weak self] in self?.openSettings(.appearance) }),
+                TextAlertAction(type: .genericAction, title: "自定义 / 贴纸与表情", action: { [weak self] in self?.openSettings(.stickers) }),
                 TextAlertAction(type: .genericAction, title: "隐私检测 / 隐私与安全", action: { [weak self] in self?.openSettings(.privacyAndSecurity) }),
-                TextAlertAction(type: .genericAction, title: "下载 / 自动下载与存储", action: { [weak self] in self?.openSettings(.downloads) }),
+                TextAlertAction(type: .genericAction, title: "聊天文件夹", action: { [weak self] in self?.openSettings(.chatFolders) }),
+                TextAlertAction(type: .genericAction, title: "视频 / 音乐 / 文件（已收藏）", action: { [weak self] in self?.openSettings(.savedMessages) }),
                 TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_Cancel, action: {})
             ]), in: .window(.root))
         case .appearance:
