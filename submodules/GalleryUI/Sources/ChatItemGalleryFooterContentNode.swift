@@ -1122,17 +1122,12 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             displayActionButton = canShare
             displayEditButton = canEdit
 
-            // Bottom-left download button: videos only, and only where sharing is allowed (canShare already
-            // excludes secret media, copy-protected / paid content, ads and non-regular namespaces). HLS
-            // streams have no single file to fetch, so they never show it.
-            var isHLSVideo = false
-            for media in message.effectiveMedia {
-                if let file = media as? TelegramMediaFile, file.isVideo, NativeVideoContent.isHLSVideo(file: file) {
-                    isHLSVideo = true
-                    break
-                }
-            }
-            let displayDownloadButton = isVideo && canShare && !isHLSVideo && !message.containsSecretMedia && message.adAttribute == nil
+            // Bottom-left download button: videos only. Deliberately not gated on canShare or HLS:
+            // copy-protected (noforwards) channels must still offer it in this build, and long videos
+            // are served as HLS while fetchControl still downloads the original file
+            // (messageMediaFileInteractiveFetched), so excluding HLS hid the button on exactly the
+            // long videos users want to save. Secret media, paid content and ads stay excluded.
+            let displayDownloadButton = isVideo && !message.containsSecretMedia && message.paidContent == nil && message.adAttribute == nil && !Namespaces.Message.allNonRegular.contains(message.id.namespace)
             
             if let adAttribute = message.adAttribute {
                 if self.buttonNode == nil {
