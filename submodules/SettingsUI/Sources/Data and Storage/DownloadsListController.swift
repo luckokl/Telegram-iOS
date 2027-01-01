@@ -37,16 +37,20 @@ private final class DownloadsListControllerArguments {
     let longPressCompleted: (EngineMessage.Id, String, String) -> Void
     let longPressInProgress: (EngineMessage.Id, String, String, Bool) -> Void
     let toggleSelection: (DownloadsListSelectionKey) -> Void
+    let pauseAll: () -> Void
+    let resumeAll: () -> Void
     let deleteSelected: () -> Void
     let clearCompleted: () -> Void
     let openStorageSettings: () -> Void
 
-    init(openMessage: @escaping (EngineMessage.Id) -> Void, playMessage: @escaping (EngineMessage.Id) -> Void, longPressCompleted: @escaping (EngineMessage.Id, String, String) -> Void, longPressInProgress: @escaping (EngineMessage.Id, String, String, Bool) -> Void, toggleSelection: @escaping (DownloadsListSelectionKey) -> Void, deleteSelected: @escaping () -> Void, clearCompleted: @escaping () -> Void, openStorageSettings: @escaping () -> Void) {
+    init(openMessage: @escaping (EngineMessage.Id) -> Void, playMessage: @escaping (EngineMessage.Id) -> Void, longPressCompleted: @escaping (EngineMessage.Id, String, String) -> Void, longPressInProgress: @escaping (EngineMessage.Id, String, String, Bool) -> Void, toggleSelection: @escaping (DownloadsListSelectionKey) -> Void, pauseAll: @escaping () -> Void, resumeAll: @escaping () -> Void, deleteSelected: @escaping () -> Void, clearCompleted: @escaping () -> Void, openStorageSettings: @escaping () -> Void) {
         self.openMessage = openMessage
         self.playMessage = playMessage
         self.longPressCompleted = longPressCompleted
         self.longPressInProgress = longPressInProgress
         self.toggleSelection = toggleSelection
+        self.pauseAll = pauseAll
+        self.resumeAll = resumeAll
         self.deleteSelected = deleteSelected
         self.clearCompleted = clearCompleted
         self.openStorageSettings = openStorageSettings
@@ -96,6 +100,8 @@ private enum DownloadsListEntryId: Equatable, Hashable {
 
 private enum DownloadsListEntry: ItemListNodeEntry {
     case inProgressHeader
+    case pauseAll
+    case resumeAll
     case inProgressRow(index: Int, row: DownloadsListRowData)
     case completedHeader
     case completedRow(index: Int, row: DownloadsListRowData)
@@ -106,7 +112,7 @@ private enum DownloadsListEntry: ItemListNodeEntry {
 
     var section: ItemListSectionId {
         switch self {
-        case .inProgressHeader, .inProgressRow:
+        case .inProgressHeader, .pauseAll, .resumeAll, .inProgressRow:
             return DownloadsListSection.inProgress.rawValue
         case .completedHeader, .completedRow, .empty:
             return DownloadsListSection.completed.rawValue
@@ -119,6 +125,10 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         switch self {
         case .inProgressHeader:
             return .index(0)
+        case .pauseAll:
+            return .index(6)
+        case .resumeAll:
+            return .index(7)
         case let .inProgressRow(_, row):
             return .row("inProgress-\(row.messageId.peerId.toInt64())-\(row.messageId.namespace)-\(row.messageId.id)")
         case .completedHeader:
@@ -140,8 +150,12 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         switch self {
         case .inProgressHeader:
             return (0, 0)
+        case .pauseAll:
+            return (0, 1)
+        case .resumeAll:
+            return (0, 2)
         case let .inProgressRow(index, _):
-            return (0, index + 1)
+            return (0, index + 3)
         case .completedHeader:
             return (1, 0)
         case let .completedRow(index, _):
@@ -161,6 +175,16 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         switch lhs {
         case .inProgressHeader:
             if case .inProgressHeader = rhs {
+                return true
+            }
+            return false
+        case .pauseAll:
+            if case .pauseAll = rhs {
+                return true
+            }
+            return false
+        case .resumeAll:
+            if case .resumeAll = rhs {
                 return true
             }
             return false
@@ -211,6 +235,14 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         switch self {
         case .inProgressHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "正在下载", sectionId: self.section)
+        case .pauseAll:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "全部暂停", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.pauseAll()
+            })
+        case .resumeAll:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "全部下载", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.resumeAll()
+            })
         case let .inProgressRow(_, row):
             if row.isSelecting {
                 return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, isSelected: row.isSelected, sectionId: self.section, action: {
@@ -320,6 +352,10 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         }
     }
 
+    // Latest in-progress downloads (resourceId + paused flag), kept for the
+    // 全部暂停 / 全部下载 actions; updated on every list emission.
+    let inProgressValue = Atomic(value: [(resourceId: String, isPaused: Bool)]())
+
     let arguments = DownloadsListControllerArguments(
         openMessage: { messageId in
             openMessageImpl?(messageId)
@@ -342,6 +378,16 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                     state.selected.insert(key)
                 }
                 return state
+            }
+        },
+        pauseAll: {
+            for item in inProgressValue.with({ $0 }) where !item.isPaused {
+                context.fetchManager.toggleInteractiveFetchPaused(resourceId: item.resourceId, isPaused: true)
+            }
+        },
+        resumeAll: {
+            for item in inProgressValue.with({ $0 }) where item.isPaused {
+                context.fetchManager.toggleInteractiveFetchPaused(resourceId: item.resourceId, isPaused: false)
             }
         },
         deleteSelected: {
@@ -423,8 +469,20 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         let sizeFormatting = DataSizeStringFormatting(presentationData: presentationData)
         var entries: [DownloadsListEntry] = []
 
+        let _ = inProgressValue.modify { _ in
+            return inProgress.map { (resourceId: $0.resourceId, isPaused: $0.isPaused) }
+        }
+
         if !inProgress.isEmpty {
             entries.append(.inProgressHeader)
+            if !state.isSelecting {
+                if inProgress.contains(where: { !$0.isPaused }) {
+                    entries.append(.pauseAll)
+                }
+                if inProgress.contains(where: { $0.isPaused }) {
+                    entries.append(.resumeAll)
+                }
+            }
             for (index, item) in inProgress.enumerated() {
                 let (title, iconKind, _) = downloadsListRowTitle(message: item.message)
                 var detail = downloadsListPeerTitle(message: item.message, presentationData: presentationData)
