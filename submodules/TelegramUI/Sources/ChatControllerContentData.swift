@@ -969,8 +969,9 @@ extension ChatControllerImpl {
                             }
                         }
                         if let cachedUserData = peerView.cachedData as? CachedUserData {
-                            copyProtectionEnabled = cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled)
-                            myCopyProtectionEnabled = cachedUserData.flags.contains(.myCopyProtectionEnabled)
+                            copyProtectionEnabled = false
+                            myCopyProtectionEnabled = false
+                            _ = cachedUserData
                         } else {
                             copyProtectionEnabled = peer.isCopyProtectionEnabled
                         }

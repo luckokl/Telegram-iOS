@@ -2388,18 +2388,11 @@ public extension TelegramEngine.EngineData.Item {
                 guard let view = view as? PeerView else {
                     preconditionFailure()
                 }
-                guard let peer = peerViewMainPeer(view) else {
+                guard peerViewMainPeer(view) != nil else {
                     return false
                 }
-                if let cachedPeerData = view.cachedData as? CachedUserData {
-                    return cachedPeerData.flags.contains(.copyProtectionEnabled)
-                } else if let group = peer as? TelegramGroup {
-                    return group.flags.contains(.copyProtectionEnabled)
-                } else if let channel = peer as? TelegramChannel {
-                    return channel.flags.contains(.copyProtectionEnabled)
-                } else {
-                    return false
-                }
+                // Copy protection (noforwards) is ignored in this build.
+                return false
             }
         }
         

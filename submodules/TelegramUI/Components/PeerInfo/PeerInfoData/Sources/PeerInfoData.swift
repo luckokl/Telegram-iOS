@@ -2513,13 +2513,8 @@ public func peerInfoIsCopyProtected(data: PeerInfoScreenData, sharedMediaFromFor
     if sharedMediaFromForumTopic != nil {
         return data.sharedMediaPeer?.isCopyProtectionEnabled ?? false
     }
-    var isCopyProtected = false
-    if let cachedUserData = data.cachedData as? CachedUserData, cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) {
-        isCopyProtected = true
-    } else if let peer = data.peer, peer.isCopyProtectionEnabled {
-        isCopyProtected = true
-    }
-    return isCopyProtected
+    // Copy protection (noforwards) is ignored in this build.
+    return false
 }
 
 public func canEditPeerInfo(context: AccountContext, peer: EnginePeer?, chatLocation: ChatLocation, threadData: MessageHistoryThreadData?) -> Bool {
