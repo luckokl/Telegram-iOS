@@ -10,6 +10,9 @@ import PresentationDataUtils
 import TelegramStringFormatting
 import AccountContext
 import FetchManagerImpl
+import GalleryUI
+import SaveToCameraRoll
+import UndoUI
 
 /// Settings -> 下载: the real download list (the same data as the chat-list search Downloads pane):
 /// in-progress fetches from `FetchManagerImpl.entriesSummary` with live progress, plus recently
@@ -17,11 +20,15 @@ import FetchManagerImpl
 
 private final class DownloadsListControllerArguments {
     let openMessage: (EngineMessage.Id) -> Void
+    let playMessage: (EngineMessage.Id) -> Void
+    let longPressCompleted: (EngineMessage.Id, String) -> Void
     let clearCompleted: () -> Void
     let openStorageSettings: () -> Void
 
-    init(openMessage: @escaping (EngineMessage.Id) -> Void, clearCompleted: @escaping () -> Void, openStorageSettings: @escaping () -> Void) {
+    init(openMessage: @escaping (EngineMessage.Id) -> Void, playMessage: @escaping (EngineMessage.Id) -> Void, longPressCompleted: @escaping (EngineMessage.Id, String) -> Void, clearCompleted: @escaping () -> Void, openStorageSettings: @escaping () -> Void) {
         self.openMessage = openMessage
+        self.playMessage = playMessage
+        self.longPressCompleted = longPressCompleted
         self.clearCompleted = clearCompleted
         self.openStorageSettings = openStorageSettings
     }
@@ -171,9 +178,15 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         switch self {
         case .inProgressHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "正在下载", sectionId: self.section)
-        case let .inProgressRow(_, row), let .completedRow(_, row):
+        case let .inProgressRow(_, row):
             return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, sectionId: self.section, action: {
                 arguments.openMessage(row.messageId)
+            }, longPressAction: nil)
+        case let .completedRow(_, row):
+            return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, sectionId: self.section, action: {
+                arguments.playMessage(row.messageId)
+            }, longPressAction: {
+                arguments.longPressCompleted(row.messageId, row.title)
             })
         case .completedHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "已完成", sectionId: self.section)
@@ -233,12 +246,20 @@ private struct DownloadsListInProgressItem {
 
 public func downloadsListController(context: AccountContext) -> ViewController {
     var openMessageImpl: ((EngineMessage.Id) -> Void)?
+    var playMessageImpl: ((EngineMessage.Id) -> Void)?
+    var longPressCompletedImpl: ((EngineMessage.Id, String) -> Void)?
     var clearCompletedImpl: (() -> Void)?
     var openStorageSettingsImpl: (() -> Void)?
 
     let arguments = DownloadsListControllerArguments(
         openMessage: { messageId in
             openMessageImpl?(messageId)
+        },
+        playMessage: { messageId in
+            playMessageImpl?(messageId)
+        },
+        longPressCompleted: { messageId, title in
+            longPressCompletedImpl?(messageId, title)
         },
         clearCompleted: {
             clearCompletedImpl?()
@@ -381,6 +402,77 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         })
     }
 
+    playMessageImpl = { [weak controller] messageId in
+        guard let controller else {
+            return
+        }
+        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
+        |> deliverOnMainQueue).startStandalone(next: { message in
+            guard let message else {
+                openMessageImpl?(messageId)
+                return
+            }
+            let hasGalleryMedia = message.effectiveMedia.contains(where: { media in
+                if media is TelegramMediaImage {
+                    return true
+                }
+                if let file = media as? TelegramMediaFile {
+                    return file.isVideo || file.mimeType.hasPrefix("image/")
+                }
+                return false
+            })
+            guard hasGalleryMedia else {
+                openMessageImpl?(messageId)
+                return
+            }
+            let gallery = context.sharedContext.makeGalleryController(context: context, source: .standaloneMessage(message._asMessage(), nil), streamSingleVideo: true, isPreview: false)
+            controller.present(gallery, in: .window(.root), with: GalleryControllerPresentationArguments(transitionArguments: { _, _ in
+                return nil
+            }))
+        })
+    }
+
+    longPressCompletedImpl = { [weak controller] messageId, title in
+        guard let controller else {
+            return
+        }
+        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
+        |> deliverOnMainQueue).startStandalone(next: { message in
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            var actions: [TextAlertAction] = []
+            if let message {
+                let rawMessage = message._asMessage()
+                let isProtected = rawMessage.isCopyProtected() || rawMessage.containsSecretMedia || rawMessage.paidContent != nil
+                var saveReference: AnyMediaReference?
+                var savedText = presentationData.strings.Gallery_VideoSaved
+                for media in message.effectiveMedia {
+                    if let file = media as? TelegramMediaFile, file.isVideo || file.mimeType.hasPrefix("image/") {
+                        saveReference = .message(message: MessageReference(rawMessage), media: file)
+                        savedText = file.isVideo ? presentationData.strings.Gallery_VideoSaved : presentationData.strings.Gallery_ImageSaved
+                        break
+                    } else if let image = media as? TelegramMediaImage {
+                        saveReference = .message(message: MessageReference(rawMessage), media: image)
+                        savedText = presentationData.strings.Gallery_ImageSaved
+                        break
+                    }
+                }
+                if !isProtected, let saveReference {
+                    actions.append(TextAlertAction(type: .genericAction, title: "保存到相册", action: { [weak controller] in
+                        let _ = (SaveToCameraRoll.saveToCameraRoll(context: context, userLocation: .peer(messageId.peerId), mediaReference: saveReference)
+                        |> deliverOnMainQueue).start(completed: {
+                            controller?.present(UndoOverlayController(presentationData: presentationData, content: .mediaSaved(text: savedText), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                        })
+                    }))
+                }
+            }
+            actions.append(TextAlertAction(type: .genericAction, title: "回到频道视频位置", action: {
+                openMessageImpl?(messageId)
+            }))
+            actions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}))
+            controller.present(textAlertController(context: context, title: nil, text: title, actions: actions), in: .window(.root))
+        })
+    }
+
     clearCompletedImpl = { [weak controller] in
         guard let controller else {
             return
@@ -416,8 +508,10 @@ private final class DownloadsListRowItem: ListViewItem, ItemListItem {
     let progress: Float?
     let sectionId: ItemListSectionId
     let action: () -> Void
+    let longPressAction: (() -> Void)?
+    var suppressNextSelection = false
 
-    init(presentationData: ItemListPresentationData, icon: UIImage?, title: String, detail: String, status: String, progress: Float?, sectionId: ItemListSectionId, action: @escaping () -> Void) {
+    init(presentationData: ItemListPresentationData, icon: UIImage?, title: String, detail: String, status: String, progress: Float?, sectionId: ItemListSectionId, action: @escaping () -> Void, longPressAction: (() -> Void)?) {
         self.presentationData = presentationData
         self.icon = icon
         self.title = title
@@ -426,6 +520,7 @@ private final class DownloadsListRowItem: ListViewItem, ItemListItem {
         self.progress = progress
         self.sectionId = sectionId
         self.action = action
+        self.longPressAction = longPressAction
     }
 
     func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -462,6 +557,10 @@ private final class DownloadsListRowItem: ListViewItem, ItemListItem {
 
     func selected(listView: ListView) {
         listView.clearHighlightAnimated(true)
+        if self.suppressNextSelection {
+            self.suppressNextSelection = false
+            return
+        }
         self.action()
     }
 }
@@ -559,6 +658,21 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
             self?.item?.action()
             return true
         }
+    }
+
+    override func didLoad() {
+        super.didLoad()
+        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:)))
+        gesture.minimumPressDuration = 0.45
+        self.view.addGestureRecognizer(gesture)
+    }
+
+    @objc private func longPressGesture(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let longPressAction = self.item?.longPressAction else {
+            return
+        }
+        self.item?.suppressNextSelection = true
+        longPressAction()
     }
 
     func asyncLayout() -> (_ item: DownloadsListRowItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {

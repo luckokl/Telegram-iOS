@@ -31,6 +31,7 @@ swift_library(
         "//submodules/DeviceAccess:DeviceAccess",
         "//submodules/DeviceLocationManager:DeviceLocationManager",
         "//submodules/GalleryUI:GalleryUI",
+        "//submodules/SaveToCameraRoll:SaveToCameraRoll",
         "//submodules/Geocoding:Geocoding",
         "//submodules/ItemListUI:ItemListUI",
         "//submodules/ItemListStickerPackItem:ItemListStickerPackItem",
