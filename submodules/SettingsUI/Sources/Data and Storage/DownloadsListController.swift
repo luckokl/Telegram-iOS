@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import AsyncDisplayKit
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
@@ -53,7 +54,8 @@ private struct DownloadsListRowData: Equatable {
     let messageId: EngineMessage.Id
     let title: String
     let detail: String
-    let label: String
+    let status: String
+    let progress: Float?
     let iconKind: DownloadsListIconKind
 }
 
@@ -170,7 +172,7 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         case .inProgressHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "正在下载", sectionId: self.section)
         case let .inProgressRow(_, row), let .completedRow(_, row):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: row.iconKind.icon, title: row.title, label: row.label, labelStyle: .detailText, additionalDetailLabel: row.detail.isEmpty ? nil : row.detail, sectionId: self.section, style: .blocks, action: {
+            return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, sectionId: self.section, action: {
                 arguments.openMessage(row.messageId)
             })
         case .completedHeader:
@@ -321,15 +323,15 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                 if item.isPaused {
                     detail = detail.isEmpty ? "已暂停" : "\(detail) · 已暂停"
                 }
-                var label = ""
+                var status = ""
                 if let progress = item.progress {
-                    label = "\(Int((max(0.0, min(1.0, progress)) * 100.0).rounded()))%"
+                    status = "\(Int((max(0.0, min(1.0, progress)) * 100.0).rounded()))%"
                 }
                 if let size = item.size, size > 0 {
                     let sizeText = dataSizeString(size, compact: true, formatting: sizeFormatting)
-                    label = label.isEmpty ? sizeText : "\(label) · \(sizeText)"
+                    status = status.isEmpty ? sizeText : "\(status) · \(sizeText)"
                 }
-                entries.append(.inProgressRow(index: index, row: DownloadsListRowData(messageId: item.message.id, title: title, detail: detail, label: label, iconKind: iconKind)))
+                entries.append(.inProgressRow(index: index, row: DownloadsListRowData(messageId: item.message.id, title: title, detail: detail, status: status, progress: item.progress.map { max(0.0, min(1.0, $0)) } ?? 0.0, iconKind: iconKind)))
             }
         }
 
@@ -346,8 +348,8 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                 var detail = downloadsListPeerTitle(message: message, presentationData: presentationData)
                 let dateText = dateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(item.timestamp)))
                 detail = detail.isEmpty ? dateText : "\(detail) · \(dateText)"
-                let label = item.size > 0 ? dataSizeString(item.size, compact: true, formatting: sizeFormatting) : ""
-                entries.append(.completedRow(index: index, row: DownloadsListRowData(messageId: message.id, title: title, detail: detail, label: label, iconKind: iconKind)))
+                let status = item.size > 0 ? dataSizeString(item.size, compact: true, formatting: sizeFormatting) : ""
+                entries.append(.completedRow(index: index, row: DownloadsListRowData(messageId: message.id, title: title, detail: detail, status: status, progress: nil, iconKind: iconKind)))
             }
             entries.append(.clearCompleted)
         }
@@ -397,4 +399,372 @@ public func downloadsListController(context: AccountContext) -> ViewController {
     }
 
     return controller
+}
+
+/// One download row, laid out in separate lines so nothing overlaps:
+/// title, then (in progress only) a progress bar under the title, then the
+/// status line (percent · size) and the detail line (peer / date).
+/// `ItemListDisclosureItem` cannot be used here: its `.detailText` label and
+/// `additionalDetailLabel` are both placed directly under the title, so the
+/// percent/size text and the peer name were drawn on top of each other.
+private final class DownloadsListRowItem: ListViewItem, ItemListItem {
+    let presentationData: ItemListPresentationData
+    let icon: UIImage?
+    let title: String
+    let detail: String
+    let status: String
+    let progress: Float?
+    let sectionId: ItemListSectionId
+    let action: () -> Void
+
+    init(presentationData: ItemListPresentationData, icon: UIImage?, title: String, detail: String, status: String, progress: Float?, sectionId: ItemListSectionId, action: @escaping () -> Void) {
+        self.presentationData = presentationData
+        self.icon = icon
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.progress = progress
+        self.sectionId = sectionId
+        self.action = action
+    }
+
+    func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
+        async {
+            let node = DownloadsListRowItemNode()
+            let (layout, apply) = node.asyncLayout()(self, params, itemListNeighbors(item: self, topFacet: neighbors.previous?.base(ItemListNeighborFacet.self), bottomFacet: neighbors.next?.base(ItemListNeighborFacet.self)))
+            node.contentSize = layout.contentSize
+            node.insets = layout.insets
+            Queue.mainQueue().async {
+                completion(node, {
+                    return (nil, { _ in apply() })
+                })
+            }
+        }
+    }
+
+    func updateNode(async: @escaping (@escaping () -> Void) -> Void, node: @escaping () -> ListViewItemNode, params: ListViewItemLayoutParams, neighbors: ListViewItemNeighbors, animation: ListViewItemUpdateAnimation, completion: @escaping (ListViewItemNodeLayout, @escaping (ListViewItemApply) -> Void) -> Void) {
+        Queue.mainQueue().async {
+            if let nodeValue = node() as? DownloadsListRowItemNode {
+                let makeLayout = nodeValue.asyncLayout()
+                async {
+                    let (layout, apply) = makeLayout(self, params, itemListNeighbors(item: self, topFacet: neighbors.previous?.base(ItemListNeighborFacet.self), bottomFacet: neighbors.next?.base(ItemListNeighborFacet.self)))
+                    Queue.mainQueue().async {
+                        completion(layout, { _ in
+                            apply()
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    var selectable: Bool = true
+
+    func selected(listView: ListView) {
+        listView.clearHighlightAnimated(true)
+        self.action()
+    }
+}
+
+private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode {
+    private let backgroundNode: ASDisplayNode
+    private let topStripeNode: ASDisplayNode
+    private let bottomStripeNode: ASDisplayNode
+    private let highlightedBackgroundNode: ASDisplayNode
+    private let maskNode: ASImageNode
+    private let activateArea: AccessibilityAreaNode
+
+    private let iconNode: ASImageNode
+    private let titleNode: TextNode
+    private let statusNode: TextNode
+    private let detailNode: TextNode
+    private let progressTrackNode: ASDisplayNode
+    private let progressFillNode: ASDisplayNode
+    private let arrowNode: ASImageNode
+
+    private var item: DownloadsListRowItem?
+
+    var tag: ItemListItemTag? {
+        return self.item?.tag
+    }
+
+    override var canBeSelected: Bool {
+        return self.item != nil
+    }
+
+    init() {
+        self.backgroundNode = ASDisplayNode()
+        self.backgroundNode.isLayerBacked = true
+
+        self.topStripeNode = ASDisplayNode()
+        self.topStripeNode.isLayerBacked = true
+
+        self.bottomStripeNode = ASDisplayNode()
+        self.bottomStripeNode.isLayerBacked = true
+
+        self.highlightedBackgroundNode = ASDisplayNode()
+        self.highlightedBackgroundNode.isLayerBacked = true
+
+        self.maskNode = ASImageNode()
+        self.maskNode.isUserInteractionEnabled = false
+
+        self.activateArea = AccessibilityAreaNode()
+
+        self.iconNode = ASImageNode()
+        self.iconNode.isLayerBacked = true
+        self.iconNode.displaysAsynchronously = false
+
+        self.titleNode = TextNode()
+        self.titleNode.isUserInteractionEnabled = false
+        self.titleNode.contentMode = .left
+        self.titleNode.contentsScale = UIScreen.main.scale
+
+        self.statusNode = TextNode()
+        self.statusNode.isUserInteractionEnabled = false
+        self.statusNode.contentMode = .left
+        self.statusNode.contentsScale = UIScreen.main.scale
+
+        self.detailNode = TextNode()
+        self.detailNode.isUserInteractionEnabled = false
+        self.detailNode.contentMode = .left
+        self.detailNode.contentsScale = UIScreen.main.scale
+
+        self.progressTrackNode = ASDisplayNode()
+        self.progressTrackNode.isLayerBacked = true
+        self.progressTrackNode.cornerRadius = 2.0
+        self.progressTrackNode.clipsToBounds = true
+
+        self.progressFillNode = ASDisplayNode()
+        self.progressFillNode.isLayerBacked = true
+        self.progressFillNode.cornerRadius = 2.0
+        self.progressFillNode.clipsToBounds = true
+
+        self.arrowNode = ASImageNode()
+        self.arrowNode.displayWithoutProcessing = true
+        self.arrowNode.displaysAsynchronously = false
+        self.arrowNode.isLayerBacked = true
+
+        super.init(layerBacked: false)
+
+        self.addSubnode(self.iconNode)
+        self.addSubnode(self.titleNode)
+        self.addSubnode(self.progressTrackNode)
+        self.addSubnode(self.progressFillNode)
+        self.addSubnode(self.statusNode)
+        self.addSubnode(self.detailNode)
+        self.addSubnode(self.arrowNode)
+        self.addSubnode(self.activateArea)
+
+        self.activateArea.activate = { [weak self] in
+            self?.item?.action()
+            return true
+        }
+    }
+
+    func asyncLayout() -> (_ item: DownloadsListRowItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
+        let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
+        let makeStatusLayout = TextNode.asyncLayout(self.statusNode)
+        let makeDetailLayout = TextNode.asyncLayout(self.detailNode)
+        let currentItem = self.item
+
+        return { [weak self] item, params, neighbors in
+            let theme = item.presentationData.theme
+            let leftInset: CGFloat = params.leftInset + 16.0 + 43.0
+            let rightInset: CGFloat = params.rightInset + 34.0
+            let contentWidth = max(0.0, params.width - leftInset - rightInset)
+
+            let titleFont = Font.regular(item.presentationData.fontSize.itemListBaseFontSize)
+            let detailFont = Font.regular(floor(item.presentationData.fontSize.itemListBaseFontSize * 15.0 / 17.0))
+
+            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let (statusLayout, statusApply) = makeStatusLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.status, font: detailFont, textColor: theme.list.itemSecondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let (detailLayout, detailApply) = makeDetailLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.detail, font: detailFont, textColor: theme.list.itemSecondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+
+            let verticalInset: CGFloat = 12.0
+            let progressBarHeight: CGFloat = 4.0
+            var height = verticalInset * 2.0 + titleLayout.size.height
+            if item.progress != nil {
+                height += 8.0 + progressBarHeight
+            }
+            if !item.status.isEmpty {
+                height += 6.0 + statusLayout.size.height
+            }
+            if !item.detail.isEmpty {
+                height += 2.0 + detailLayout.size.height
+            }
+
+            let separatorHeight = UIScreenPixel
+            let insets = itemListNeighborsGroupedInsets(neighbors, params)
+            let contentSize = CGSize(width: params.width, height: height)
+            let layout = ListViewItemNodeLayout(contentSize: contentSize, insets: insets)
+
+            var updateArrowImage: UIImage?
+            var updateIcon = false
+            if currentItem?.presentationData.theme !== theme {
+                updateArrowImage = PresentationResourcesItemList.disclosureArrowImage(theme)
+            }
+            if currentItem?.icon != item.icon {
+                updateIcon = true
+            }
+
+            return (layout, { [weak self] in
+                guard let strongSelf = self else {
+                    return
+                }
+                strongSelf.item = item
+
+                strongSelf.activateArea.frame = CGRect(origin: CGPoint(x: params.leftInset, y: 0.0), size: CGSize(width: params.width - params.leftInset - params.rightInset, height: contentSize.height))
+                strongSelf.activateArea.accessibilityLabel = item.title
+                strongSelf.activateArea.accessibilityValue = item.status.isEmpty ? item.detail : item.status
+                strongSelf.activateArea.accessibilityTraits = [.button]
+
+                strongSelf.topStripeNode.backgroundColor = theme.list.itemBlocksSeparatorColor
+                strongSelf.bottomStripeNode.backgroundColor = theme.list.itemBlocksSeparatorColor
+                strongSelf.backgroundNode.backgroundColor = theme.list.itemBlocksBackgroundColor
+                strongSelf.highlightedBackgroundNode.backgroundColor = theme.list.itemHighlightedBackgroundColor
+
+                let _ = titleApply()
+                let _ = statusApply()
+                let _ = detailApply()
+
+                if strongSelf.backgroundNode.supernode == nil {
+                    strongSelf.insertSubnode(strongSelf.backgroundNode, at: 0)
+                }
+                if strongSelf.topStripeNode.supernode == nil {
+                    strongSelf.insertSubnode(strongSelf.topStripeNode, at: 1)
+                }
+                if strongSelf.bottomStripeNode.supernode == nil {
+                    strongSelf.insertSubnode(strongSelf.bottomStripeNode, at: 2)
+                }
+                if strongSelf.maskNode.supernode == nil {
+                    strongSelf.insertSubnode(strongSelf.maskNode, at: 3)
+                }
+                let hasCorners = itemListHasRoundedBlockLayout(params)
+                var hasTopCorners = false
+                var hasBottomCorners = false
+                switch neighbors.top {
+                case .sameSection(false):
+                    strongSelf.topStripeNode.isHidden = true
+                default:
+                    hasTopCorners = true
+                    strongSelf.topStripeNode.isHidden = hasCorners
+                }
+                let bottomStripeInset: CGFloat
+                switch neighbors.bottom {
+                case .sameSection(false):
+                    bottomStripeInset = leftInset
+                    strongSelf.bottomStripeNode.isHidden = false
+                default:
+                    bottomStripeInset = 0.0
+                    hasBottomCorners = true
+                    strongSelf.bottomStripeNode.isHidden = hasCorners
+                }
+                strongSelf.maskNode.image = hasCorners ? PresentationResourcesItemList.cornersImage(theme, top: hasTopCorners, bottom: hasBottomCorners, glass: true) : nil
+                strongSelf.backgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: -min(insets.top, separatorHeight)), size: CGSize(width: params.width, height: contentSize.height + min(insets.top, separatorHeight) + min(insets.bottom, separatorHeight)))
+                strongSelf.maskNode.frame = strongSelf.backgroundNode.frame.inset(by: UIEdgeInsets(top: 0.0, left: params.leftInset, bottom: 0.0, right: params.rightInset))
+                strongSelf.topStripeNode.frame = CGRect(origin: CGPoint(x: 0.0, y: -min(insets.top, separatorHeight)), size: CGSize(width: params.width, height: separatorHeight))
+                strongSelf.bottomStripeNode.frame = CGRect(origin: CGPoint(x: bottomStripeInset, y: contentSize.height - separatorHeight), size: CGSize(width: params.width - bottomStripeInset - params.rightInset - 16.0, height: separatorHeight))
+
+                if let icon = item.icon {
+                    strongSelf.iconNode.isHidden = false
+                    if updateIcon {
+                        strongSelf.iconNode.image = icon
+                    }
+                    strongSelf.iconNode.frame = CGRect(origin: CGPoint(x: params.leftInset + floor((leftInset - params.leftInset - icon.size.width) / 2.0), y: floor((contentSize.height - icon.size.height) / 2.0)), size: icon.size)
+                } else {
+                    strongSelf.iconNode.isHidden = true
+                }
+
+                var y = verticalInset
+                strongSelf.titleNode.frame = CGRect(origin: CGPoint(x: leftInset, y: y), size: titleLayout.size)
+                y += titleLayout.size.height
+
+                if let progress = item.progress {
+                    y += 8.0
+                    strongSelf.progressTrackNode.isHidden = false
+                    strongSelf.progressFillNode.isHidden = false
+                    strongSelf.progressTrackNode.backgroundColor = theme.list.itemSecondaryTextColor.withAlphaComponent(0.25)
+                    strongSelf.progressFillNode.backgroundColor = theme.list.itemAccentColor
+                    strongSelf.progressTrackNode.frame = CGRect(x: leftInset, y: y, width: contentWidth, height: progressBarHeight)
+                    let fillWidth = floor(contentWidth * CGFloat(max(0.0, min(1.0, progress))))
+                    strongSelf.progressFillNode.frame = CGRect(x: leftInset, y: y, width: fillWidth, height: progressBarHeight)
+                    y += progressBarHeight
+                } else {
+                    strongSelf.progressTrackNode.isHidden = true
+                    strongSelf.progressFillNode.isHidden = true
+                }
+
+                if !item.status.isEmpty {
+                    y += 6.0
+                    strongSelf.statusNode.isHidden = false
+                    strongSelf.statusNode.frame = CGRect(origin: CGPoint(x: leftInset, y: y), size: statusLayout.size)
+                    y += statusLayout.size.height
+                } else {
+                    strongSelf.statusNode.isHidden = true
+                }
+
+                if !item.detail.isEmpty {
+                    y += 2.0
+                    strongSelf.detailNode.isHidden = false
+                    strongSelf.detailNode.frame = CGRect(origin: CGPoint(x: leftInset, y: y), size: detailLayout.size)
+                } else {
+                    strongSelf.detailNode.isHidden = true
+                }
+
+                if let updateArrowImage = updateArrowImage {
+                    strongSelf.arrowNode.image = updateArrowImage
+                }
+                if let arrowImage = strongSelf.arrowNode.image {
+                    strongSelf.arrowNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 7.0 - arrowImage.size.width, y: floorToScreenPixels((contentSize.height - arrowImage.size.height) / 2.0)), size: arrowImage.size)
+                }
+
+                strongSelf.highlightedBackgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: -UIScreenPixel), size: CGSize(width: params.width, height: contentSize.height + UIScreenPixel))
+            })
+        }
+    }
+
+    override func setHighlighted(_ highlighted: Bool, at point: CGPoint, animated: Bool) {
+        super.setHighlighted(highlighted, at: point, animated: animated)
+        if highlighted {
+            self.highlightedBackgroundNode.alpha = 1.0
+            if self.highlightedBackgroundNode.supernode == nil {
+                var anchorNode: ASDisplayNode?
+                if self.bottomStripeNode.supernode != nil {
+                    anchorNode = self.bottomStripeNode
+                } else if self.topStripeNode.supernode != nil {
+                    anchorNode = self.topStripeNode
+                } else if self.backgroundNode.supernode != nil {
+                    anchorNode = self.backgroundNode
+                }
+                if let anchorNode = anchorNode {
+                    self.insertSubnode(self.highlightedBackgroundNode, aboveSubnode: anchorNode)
+                } else {
+                    self.addSubnode(self.highlightedBackgroundNode)
+                }
+            }
+        } else {
+            if self.highlightedBackgroundNode.supernode != nil {
+                if animated {
+                    self.highlightedBackgroundNode.layer.animateAlpha(from: self.highlightedBackgroundNode.alpha, to: 0.0, duration: 0.4, completion: { [weak self] completed in
+                        if let strongSelf = self {
+                            if completed {
+                                strongSelf.highlightedBackgroundNode.removeFromSupernode()
+                            }
+                        }
+                    })
+                    self.highlightedBackgroundNode.alpha = 0.0
+                } else {
+                    self.highlightedBackgroundNode.removeFromSupernode()
+                }
+            }
+        }
+    }
+
+    override func animateInsertion(_ currentTimestamp: Double, duration: Double, options: ListViewItemAnimationOptions) {
+        self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.4)
+    }
+
+    override func animateRemoved(_ currentTimestamp: Double, duration: Double) {
+        self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false)
+    }
 }
