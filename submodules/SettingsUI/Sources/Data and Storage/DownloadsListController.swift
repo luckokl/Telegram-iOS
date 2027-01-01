@@ -12,7 +12,7 @@ import FetchManagerImpl
 
 /// Settings -> 下载: the real download list (the same data as the chat-list search Downloads pane):
 /// in-progress fetches from `FetchManagerImpl.entriesSummary` with live progress, plus recently
-/// completed downloads from `recentDownloadItems`. Tapping a row jumps to the message in its chat.
+/// completed downloads from `context.engine.resources.recentDownloads()`. Tapping a row jumps to the message in its chat.
 
 private final class DownloadsListControllerArguments {
     let openMessage: (EngineMessage.Id) -> Void
@@ -302,7 +302,7 @@ public func downloadsListController(context: AccountContext) -> ViewController {
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         inProgressItems,
-        recentDownloadItems(postbox: context.account.postbox)
+        context.engine.resources.recentDownloads()
     )
     |> deliverOnMainQueue
     |> map { presentationData, inProgress, completed -> (ItemListControllerState, (ItemListNodeState, Any)) in
@@ -364,7 +364,7 @@ public func downloadsListController(context: AccountContext) -> ViewController {
 
     let controller = ItemListController(context: context, state: signal)
 
-    let _ = markAllRecentDownloadItemsAsSeen(postbox: context.account.postbox).startStandalone()
+    let _ = context.engine.resources.markAllRecentDownloadsAsSeen().startStandalone()
 
     openMessageImpl = { [weak controller] messageId in
         guard let controller, let navigationController = controller.navigationController as? NavigationController else {
@@ -387,7 +387,7 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         controller.present(textAlertController(context: context, title: "清空已完成列表？", text: "只清掉这里的记录，不会删除已下载的文件，也不会影响正在下载的任务。", actions: [
             TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
             TextAlertAction(type: .destructiveAction, title: "清空", action: {
-                let _ = clearRecentDownloadList(postbox: context.account.postbox).startStandalone()
+                let _ = context.engine.resources.clearRecentDownloads().startStandalone()
             })
         ]), in: .window(.root))
     }

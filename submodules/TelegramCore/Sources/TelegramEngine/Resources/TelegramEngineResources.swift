@@ -279,6 +279,18 @@ public extension TelegramEngine {
             return self.account.messageMediaPreuploadManager.add(network: self.account.network, postbox: self.account.postbox, id: id, encrypt: encrypt, tag: tag, source: source, onComplete: onComplete)
         }
 
+        public func recentDownloads() -> Signal<[RenderedRecentDownloadItem], NoError> {
+            return recentDownloadItems(postbox: self.account.postbox)
+        }
+
+        public func clearRecentDownloads() -> Signal<Never, NoError> {
+            return clearRecentDownloadList(postbox: self.account.postbox)
+        }
+
+        public func markAllRecentDownloadsAsSeen() -> Signal<Never, NoError> {
+            return markAllRecentDownloadItemsAsSeen(postbox: self.account.postbox)
+        }
+
         public func collectCacheUsageStats(peerId: PeerId? = nil, additionalCachePaths: [String] = [], logFilesPath: String? = nil) -> Signal<CacheUsageStatsResult, NoError> {
             return _internal_collectCacheUsageStats(account: self.account, peerId: peerId, additionalCachePaths: additionalCachePaths, logFilesPath: logFilesPath)
         }
