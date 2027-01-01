@@ -197,6 +197,25 @@ public func clearRecentDownloadList(postbox: Postbox) -> Signal<Never, NoError> 
     |> ignoreValues
 }
 
+public func removeRecentDownloadItems(postbox: Postbox, items: [(messageId: MessageId, resourceId: String)]) -> Signal<Never, NoError> {
+    return postbox.transaction { transaction -> Void in
+        if items.isEmpty {
+            return
+        }
+        let existingItems = transaction.getOrderedListItems(collectionId: Namespaces.OrderedItemList.RecentDownloads)
+        let remainingItems = existingItems.filter { entry in
+            guard let item = entry.contents.get(RecentDownloadItem.self) else {
+                return false
+            }
+            return !items.contains(where: { $0.messageId == item.messageId && $0.resourceId == item.resourceId })
+        }
+        if remainingItems.count != existingItems.count {
+            transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.RecentDownloads, items: remainingItems)
+        }
+    }
+    |> ignoreValues
+}
+
 public func markRecentDownloadItemsAsSeen(postbox: Postbox, items: [(messageId: MessageId, resourceId: String)]) -> Signal<Never, NoError> {
     return postbox.transaction { transaction -> Void in
         var unseenIds: [(messageId: MessageId, resourceId: String)] = []

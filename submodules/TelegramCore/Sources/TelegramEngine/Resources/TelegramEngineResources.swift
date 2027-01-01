@@ -287,6 +287,10 @@ public extension TelegramEngine {
             return clearRecentDownloadList(postbox: self.account.postbox)
         }
 
+        public func removeRecentDownloads(items: [(messageId: EngineMessage.Id, resourceId: String)]) -> Signal<Never, NoError> {
+            return removeRecentDownloadItems(postbox: self.account.postbox, items: items)
+        }
+
         public func markAllRecentDownloadsAsSeen() -> Signal<Never, NoError> {
             return markAllRecentDownloadItemsAsSeen(postbox: self.account.postbox)
         }

@@ -16,19 +16,38 @@ import UndoUI
 
 /// Settings -> 下载: the real download list (the same data as the chat-list search Downloads pane):
 /// in-progress fetches from `FetchManagerImpl.entriesSummary` with live progress, plus recently
-/// completed downloads from `context.engine.resources.recentDownloads()`. Tapping a row jumps to the message in its chat.
+/// completed downloads from `context.engine.resources.recentDownloads()`. Tapping a row plays it
+/// (streaming while still downloading); long-press offers save / pause / resume / delete / go to
+/// message, and the top-right 选择 button enters multi-select delete mode.
+
+private struct DownloadsListSelectionKey: Equatable, Hashable {
+    let messageId: EngineMessage.Id
+    let resourceId: String
+    let isCompleted: Bool
+}
+
+private struct DownloadsListControllerState: Equatable {
+    var isSelecting: Bool = false
+    var selected: Set<DownloadsListSelectionKey> = []
+}
 
 private final class DownloadsListControllerArguments {
     let openMessage: (EngineMessage.Id) -> Void
     let playMessage: (EngineMessage.Id) -> Void
-    let longPressCompleted: (EngineMessage.Id, String) -> Void
+    let longPressCompleted: (EngineMessage.Id, String, String) -> Void
+    let longPressInProgress: (EngineMessage.Id, String, String, Bool) -> Void
+    let toggleSelection: (DownloadsListSelectionKey) -> Void
+    let deleteSelected: () -> Void
     let clearCompleted: () -> Void
     let openStorageSettings: () -> Void
 
-    init(openMessage: @escaping (EngineMessage.Id) -> Void, playMessage: @escaping (EngineMessage.Id) -> Void, longPressCompleted: @escaping (EngineMessage.Id, String) -> Void, clearCompleted: @escaping () -> Void, openStorageSettings: @escaping () -> Void) {
+    init(openMessage: @escaping (EngineMessage.Id) -> Void, playMessage: @escaping (EngineMessage.Id) -> Void, longPressCompleted: @escaping (EngineMessage.Id, String, String) -> Void, longPressInProgress: @escaping (EngineMessage.Id, String, String, Bool) -> Void, toggleSelection: @escaping (DownloadsListSelectionKey) -> Void, deleteSelected: @escaping () -> Void, clearCompleted: @escaping () -> Void, openStorageSettings: @escaping () -> Void) {
         self.openMessage = openMessage
         self.playMessage = playMessage
         self.longPressCompleted = longPressCompleted
+        self.longPressInProgress = longPressInProgress
+        self.toggleSelection = toggleSelection
+        self.deleteSelected = deleteSelected
         self.clearCompleted = clearCompleted
         self.openStorageSettings = openStorageSettings
     }
@@ -59,11 +78,15 @@ private enum DownloadsListIconKind: Equatable {
 
 private struct DownloadsListRowData: Equatable {
     let messageId: EngineMessage.Id
+    let resourceId: String
     let title: String
     let detail: String
     let status: String
     let progress: Float?
     let iconKind: DownloadsListIconKind
+    let isSelecting: Bool
+    let isSelected: Bool
+    let isPaused: Bool
 }
 
 private enum DownloadsListEntryId: Equatable, Hashable {
@@ -77,6 +100,7 @@ private enum DownloadsListEntry: ItemListNodeEntry {
     case completedHeader
     case completedRow(index: Int, row: DownloadsListRowData)
     case empty
+    case deleteSelected(count: Int)
     case clearCompleted
     case storageSettings
 
@@ -86,7 +110,7 @@ private enum DownloadsListEntry: ItemListNodeEntry {
             return DownloadsListSection.inProgress.rawValue
         case .completedHeader, .completedRow, .empty:
             return DownloadsListSection.completed.rawValue
-        case .clearCompleted, .storageSettings:
+        case .deleteSelected, .clearCompleted, .storageSettings:
             return DownloadsListSection.actions.rawValue
         }
     }
@@ -103,6 +127,8 @@ private enum DownloadsListEntry: ItemListNodeEntry {
             return .row("completed-\(row.messageId.peerId.toInt64())-\(row.messageId.namespace)-\(row.messageId.id)")
         case .empty:
             return .index(2)
+        case .deleteSelected:
+            return .index(5)
         case .clearCompleted:
             return .index(3)
         case .storageSettings:
@@ -122,10 +148,12 @@ private enum DownloadsListEntry: ItemListNodeEntry {
             return (1, index + 1)
         case .empty:
             return (1, 1)
-        case .clearCompleted:
+        case .deleteSelected:
             return (2, 0)
-        case .storageSettings:
+        case .clearCompleted:
             return (2, 1)
+        case .storageSettings:
+            return (2, 2)
         }
     }
 
@@ -156,6 +184,11 @@ private enum DownloadsListEntry: ItemListNodeEntry {
                 return true
             }
             return false
+        case let .deleteSelected(lhsCount):
+            if case let .deleteSelected(rhsCount) = rhs, lhsCount == rhsCount {
+                return true
+            }
+            return false
         case .clearCompleted:
             if case .clearCompleted = rhs {
                 return true
@@ -179,19 +212,35 @@ private enum DownloadsListEntry: ItemListNodeEntry {
         case .inProgressHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "正在下载", sectionId: self.section)
         case let .inProgressRow(_, row):
-            return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, sectionId: self.section, action: {
-                arguments.openMessage(row.messageId)
-            }, longPressAction: nil)
-        case let .completedRow(_, row):
-            return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, sectionId: self.section, action: {
+            if row.isSelecting {
+                return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, isSelected: row.isSelected, sectionId: self.section, action: {
+                    arguments.toggleSelection(DownloadsListSelectionKey(messageId: row.messageId, resourceId: row.resourceId, isCompleted: false))
+                }, longPressAction: nil)
+            }
+            return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, isSelected: nil, sectionId: self.section, action: {
                 arguments.playMessage(row.messageId)
             }, longPressAction: {
-                arguments.longPressCompleted(row.messageId, row.title)
+                arguments.longPressInProgress(row.messageId, row.resourceId, row.title, row.isPaused)
+            })
+        case let .completedRow(_, row):
+            if row.isSelecting {
+                return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, isSelected: row.isSelected, sectionId: self.section, action: {
+                    arguments.toggleSelection(DownloadsListSelectionKey(messageId: row.messageId, resourceId: row.resourceId, isCompleted: true))
+                }, longPressAction: nil)
+            }
+            return DownloadsListRowItem(presentationData: presentationData, icon: row.iconKind.icon, title: row.title, detail: row.detail, status: row.status, progress: row.progress, isSelected: nil, sectionId: self.section, action: {
+                arguments.playMessage(row.messageId)
+            }, longPressAction: {
+                arguments.longPressCompleted(row.messageId, row.resourceId, row.title)
             })
         case .completedHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "已完成", sectionId: self.section)
         case .empty:
             return ItemListTextItem(presentationData: presentationData, text: .plain("暂无下载记录。在聊天里打开视频，点左下角的下载按钮开始下载，进度和已完成的文件都会显示在这里。"), sectionId: self.section)
+        case let .deleteSelected(count):
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "删除所选（\(count)）", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.deleteSelected()
+            })
         case .clearCompleted:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "清空已完成列表", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.clearCompleted()
@@ -239,6 +288,7 @@ private func downloadsListPeerTitle(message: EngineMessage, presentationData: Pr
 
 private struct DownloadsListInProgressItem {
     let message: EngineMessage
+    let resourceId: String
     let size: Int64?
     let progress: Float?
     let isPaused: Bool
@@ -247,9 +297,28 @@ private struct DownloadsListInProgressItem {
 public func downloadsListController(context: AccountContext) -> ViewController {
     var openMessageImpl: ((EngineMessage.Id) -> Void)?
     var playMessageImpl: ((EngineMessage.Id) -> Void)?
-    var longPressCompletedImpl: ((EngineMessage.Id, String) -> Void)?
+    var longPressCompletedImpl: ((EngineMessage.Id, String, String) -> Void)?
+    var longPressInProgressImpl: ((EngineMessage.Id, String, String, Bool) -> Void)?
+    var deleteSelectedImpl: (() -> Void)?
+    var toggleSelectingImpl: (() -> Void)?
     var clearCompletedImpl: (() -> Void)?
     var openStorageSettingsImpl: (() -> Void)?
+
+    let stateValue = Atomic(value: DownloadsListControllerState())
+    let statePromise = ValuePromise<DownloadsListControllerState>(stateValue.with { $0 })
+    let updateState: ((DownloadsListControllerState) -> DownloadsListControllerState) -> Void = { f in
+        var changed = false
+        let value = stateValue.modify { current in
+            let updated = f(current)
+            if updated != current {
+                changed = true
+            }
+            return updated
+        }
+        if changed {
+            statePromise.set(value)
+        }
+    }
 
     let arguments = DownloadsListControllerArguments(
         openMessage: { messageId in
@@ -258,8 +327,25 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         playMessage: { messageId in
             playMessageImpl?(messageId)
         },
-        longPressCompleted: { messageId, title in
-            longPressCompletedImpl?(messageId, title)
+        longPressCompleted: { messageId, resourceId, title in
+            longPressCompletedImpl?(messageId, resourceId, title)
+        },
+        longPressInProgress: { messageId, resourceId, title, isPaused in
+            longPressInProgressImpl?(messageId, resourceId, title, isPaused)
+        },
+        toggleSelection: { key in
+            updateState { state in
+                var state = state
+                if state.selected.contains(key) {
+                    state.selected.remove(key)
+                } else {
+                    state.selected.insert(key)
+                }
+                return state
+            }
+        },
+        deleteSelected: {
+            deleteSelectedImpl?()
         },
         clearCompleted: {
             clearCompletedImpl?()
@@ -300,7 +386,7 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                     case .Local:
                         progress = 1.0
                     }
-                    return DownloadsListInProgressItem(message: message, size: size, progress: progress, isPaused: isPaused)
+                    return DownloadsListInProgressItem(message: message, resourceId: resourceId.stringRepresentation, size: size, progress: progress, isPaused: isPaused)
                 }
             })
         }
@@ -325,10 +411,11 @@ public func downloadsListController(context: AccountContext) -> ViewController {
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         inProgressItems,
-        context.engine.resources.recentDownloads()
+        context.engine.resources.recentDownloads(),
+        statePromise.get()
     )
     |> deliverOnMainQueue
-    |> map { presentationData, inProgress, completed -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, inProgress, completed, state -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         let updatedTheme = presentationData.theme.withModalBlocksBackground()
         presentationData = presentationData.withUpdated(theme: updatedTheme)
@@ -352,7 +439,8 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                     let sizeText = dataSizeString(size, compact: true, formatting: sizeFormatting)
                     status = status.isEmpty ? sizeText : "\(status) · \(sizeText)"
                 }
-                entries.append(.inProgressRow(index: index, row: DownloadsListRowData(messageId: item.message.id, title: title, detail: detail, status: status, progress: item.progress.map { max(0.0, min(1.0, $0)) } ?? 0.0, iconKind: iconKind)))
+                let isSelected = state.selected.contains(DownloadsListSelectionKey(messageId: item.message.id, resourceId: item.resourceId, isCompleted: false))
+                entries.append(.inProgressRow(index: index, row: DownloadsListRowData(messageId: item.message.id, resourceId: item.resourceId, title: title, detail: detail, status: status, progress: item.progress.map { max(0.0, min(1.0, $0)) } ?? 0.0, iconKind: iconKind, isSelecting: state.isSelecting, isSelected: isSelected, isPaused: item.isPaused)))
             }
         }
 
@@ -370,7 +458,8 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                 let dateText = dateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(item.timestamp)))
                 detail = detail.isEmpty ? dateText : "\(detail) · \(dateText)"
                 let status = item.size > 0 ? dataSizeString(item.size, compact: true, formatting: sizeFormatting) : ""
-                entries.append(.completedRow(index: index, row: DownloadsListRowData(messageId: message.id, title: title, detail: detail, status: status, progress: nil, iconKind: iconKind)))
+                let isSelected = state.selected.contains(DownloadsListSelectionKey(messageId: message.id, resourceId: item.resourceId, isCompleted: true))
+                entries.append(.completedRow(index: index, row: DownloadsListRowData(messageId: message.id, resourceId: item.resourceId, title: title, detail: detail, status: status, progress: nil, iconKind: iconKind, isSelecting: state.isSelecting, isSelected: isSelected, isPaused: false)))
             }
             entries.append(.clearCompleted)
         }
@@ -378,9 +467,25 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         if inProgress.isEmpty && completedItems.isEmpty {
             entries.append(.empty)
         }
+        if state.isSelecting && !state.selected.isEmpty {
+            entries.append(.deleteSelected(count: state.selected.count))
+        }
         entries.append(.storageSettings)
 
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("下载"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
+        let rightNavigationButton: ItemListNavigationButton?
+        if state.isSelecting {
+            rightNavigationButton = ItemListNavigationButton(content: .text("完成"), style: .bold, enabled: true, action: {
+                toggleSelectingImpl?()
+            })
+        } else if !inProgress.isEmpty || !completedItems.isEmpty {
+            rightNavigationButton = ItemListNavigationButton(content: .text("选择"), style: .regular, enabled: true, action: {
+                toggleSelectingImpl?()
+            })
+        } else {
+            rightNavigationButton = nil
+        }
+
+        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("下载"), leftNavigationButton: nil, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
@@ -388,6 +493,30 @@ public func downloadsListController(context: AccountContext) -> ViewController {
     let controller = ItemListController(context: context, state: signal)
 
     let _ = context.engine.resources.markAllRecentDownloadsAsSeen().startStandalone()
+
+    let deleteDownloads: ([DownloadsListSelectionKey]) -> Void = { items in
+        if items.isEmpty {
+            return
+        }
+        for item in items where !item.isCompleted {
+            context.fetchManager.cancelInteractiveFetches(resourceId: item.resourceId)
+            context.engine.resources.cancelInteractiveResourceFetch(id: EngineMediaResource.Id(item.resourceId))
+        }
+        let _ = context.engine.resources.removeCachedResources(ids: items.map { EngineMediaResource.Id($0.resourceId) }, force: true, notify: true).startStandalone()
+        let completedItems = items.filter { $0.isCompleted }
+        if !completedItems.isEmpty {
+            let _ = context.engine.resources.removeRecentDownloads(items: completedItems.map { (messageId: $0.messageId, resourceId: $0.resourceId) }).startStandalone()
+        }
+    }
+
+    toggleSelectingImpl = {
+        updateState { state in
+            var state = state
+            state.isSelecting = !state.isSelecting
+            state.selected = []
+            return state
+        }
+    }
 
     openMessageImpl = { [weak controller] messageId in
         guard let controller, let navigationController = controller.navigationController as? NavigationController else {
@@ -432,7 +561,7 @@ public func downloadsListController(context: AccountContext) -> ViewController {
         })
     }
 
-    longPressCompletedImpl = { [weak controller] messageId, title in
+    longPressCompletedImpl = { [weak controller] messageId, resourceId, title in
         guard let controller else {
             return
         }
@@ -465,12 +594,73 @@ public func downloadsListController(context: AccountContext) -> ViewController {
                     }))
                 }
             }
+            actions.append(TextAlertAction(type: .destructiveAction, title: "删除", action: {
+                controller.present(textAlertController(context: context, title: "删除这个文件？", text: "只删手机里的文件，频道里的原视频还在，以后可以重新下载。", actions: [
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .destructiveAction, title: "删除", action: {
+                        deleteDownloads([DownloadsListSelectionKey(messageId: messageId, resourceId: resourceId, isCompleted: true)])
+                    })
+                ]), in: .window(.root))
+            }))
             actions.append(TextAlertAction(type: .genericAction, title: "回到频道视频位置", action: {
                 openMessageImpl?(messageId)
             }))
             actions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}))
             controller.present(textAlertController(context: context, title: nil, text: title, actions: actions), in: .window(.root))
         })
+    }
+
+    longPressInProgressImpl = { [weak controller] messageId, resourceId, title, isPaused in
+        guard let controller else {
+            return
+        }
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let actions: [TextAlertAction] = [
+            TextAlertAction(type: .genericAction, title: "播放", action: {
+                playMessageImpl?(messageId)
+            }),
+            TextAlertAction(type: .genericAction, title: isPaused ? "恢复下载" : "暂停下载", action: {
+                context.fetchManager.toggleInteractiveFetchPaused(resourceId: resourceId, isPaused: !isPaused)
+            }),
+            TextAlertAction(type: .destructiveAction, title: "删除", action: {
+                controller.present(textAlertController(context: context, title: "删除这个下载？", text: "会停止下载，并删掉已经下载的部分。频道里的原视频还在，以后可以重新下载。", actions: [
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .destructiveAction, title: "删除", action: {
+                        deleteDownloads([DownloadsListSelectionKey(messageId: messageId, resourceId: resourceId, isCompleted: false)])
+                    })
+                ]), in: .window(.root))
+            }),
+            TextAlertAction(type: .genericAction, title: "回到频道视频位置", action: {
+                openMessageImpl?(messageId)
+            }),
+            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+        ]
+        controller.present(textAlertController(context: context, title: nil, text: title, actions: actions), in: .window(.root))
+    }
+
+    deleteSelectedImpl = { [weak controller] in
+        guard let controller else {
+            return
+        }
+        let selected = stateValue.with { $0.selected }
+        if selected.isEmpty {
+            return
+        }
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let hasInProgress = selected.contains(where: { !$0.isCompleted })
+        let text = hasInProgress ? "只删手机里的文件，频道里的原视频还在，以后可以重新下载。还没下载完的会停止下载，并删掉已经下载的部分。" : "只删手机里的文件，频道里的原视频还在，以后可以重新下载。"
+        controller.present(textAlertController(context: context, title: "删除所选的 \(selected.count) 个？", text: text, actions: [
+            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .destructiveAction, title: "删除", action: {
+                deleteDownloads(Array(selected))
+                updateState { state in
+                    var state = state
+                    state.isSelecting = false
+                    state.selected = []
+                    return state
+                }
+            })
+        ]), in: .window(.root))
     }
 
     clearCompletedImpl = { [weak controller] in
@@ -506,18 +696,22 @@ private final class DownloadsListRowItem: ListViewItem, ItemListItem {
     let detail: String
     let status: String
     let progress: Float?
+    /// nil when not in selection mode (show the disclosure arrow); otherwise
+    /// whether this row is checked.
+    let isSelected: Bool?
     let sectionId: ItemListSectionId
     let action: () -> Void
     let longPressAction: (() -> Void)?
     var suppressNextSelection = false
 
-    init(presentationData: ItemListPresentationData, icon: UIImage?, title: String, detail: String, status: String, progress: Float?, sectionId: ItemListSectionId, action: @escaping () -> Void, longPressAction: (() -> Void)?) {
+    init(presentationData: ItemListPresentationData, icon: UIImage?, title: String, detail: String, status: String, progress: Float?, isSelected: Bool?, sectionId: ItemListSectionId, action: @escaping () -> Void, longPressAction: (() -> Void)?) {
         self.presentationData = presentationData
         self.icon = icon
         self.title = title
         self.detail = detail
         self.status = status
         self.progress = progress
+        self.isSelected = isSelected
         self.sectionId = sectionId
         self.action = action
         self.longPressAction = longPressAction
@@ -580,6 +774,7 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
     private let progressTrackNode: ASDisplayNode
     private let progressFillNode: ASDisplayNode
     private let arrowNode: ASImageNode
+    private let selectionNode: TextNode
 
     private var item: DownloadsListRowItem?
 
@@ -643,6 +838,11 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
         self.arrowNode.displaysAsynchronously = false
         self.arrowNode.isLayerBacked = true
 
+        self.selectionNode = TextNode()
+        self.selectionNode.isUserInteractionEnabled = false
+        self.selectionNode.contentMode = .center
+        self.selectionNode.contentsScale = UIScreen.main.scale
+
         super.init(layerBacked: false)
 
         self.addSubnode(self.iconNode)
@@ -652,6 +852,7 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
         self.addSubnode(self.statusNode)
         self.addSubnode(self.detailNode)
         self.addSubnode(self.arrowNode)
+        self.addSubnode(self.selectionNode)
         self.addSubnode(self.activateArea)
 
         self.activateArea.activate = { [weak self] in
@@ -677,6 +878,7 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
 
     func asyncLayout() -> (_ item: DownloadsListRowItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
+        let makeSelectionLayout = TextNode.asyncLayout(self.selectionNode)
         let makeStatusLayout = TextNode.asyncLayout(self.statusNode)
         let makeDetailLayout = TextNode.asyncLayout(self.detailNode)
         let currentItem = self.item
@@ -693,6 +895,17 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
             let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             let (statusLayout, statusApply) = makeStatusLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.status, font: detailFont, textColor: theme.list.itemSecondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             let (detailLayout, detailApply) = makeDetailLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.detail, font: detailFont, textColor: theme.list.itemSecondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+
+            let selectionText: String
+            let selectionColor: UIColor
+            if let isSelected = item.isSelected {
+                selectionText = isSelected ? "✓" : "○"
+                selectionColor = isSelected ? theme.list.itemAccentColor : theme.list.itemSecondaryTextColor
+            } else {
+                selectionText = ""
+                selectionColor = theme.list.itemSecondaryTextColor
+            }
+            let (selectionLayout, selectionApply) = makeSelectionLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: selectionText, font: Font.semibold(20.0), textColor: selectionColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: 34.0, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
 
             let verticalInset: CGFloat = 12.0
             let progressBarHeight: CGFloat = 4.0
@@ -740,6 +953,7 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
                 let _ = titleApply()
                 let _ = statusApply()
                 let _ = detailApply()
+                let _ = selectionApply()
 
                 if strongSelf.backgroundNode.supernode == nil {
                     strongSelf.insertSubnode(strongSelf.backgroundNode, at: 0)
@@ -828,8 +1042,16 @@ private final class DownloadsListRowItemNode: ListViewItemNode, ItemListItemNode
                 if let updateArrowImage = updateArrowImage {
                     strongSelf.arrowNode.image = updateArrowImage
                 }
-                if let arrowImage = strongSelf.arrowNode.image {
-                    strongSelf.arrowNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 7.0 - arrowImage.size.width, y: floorToScreenPixels((contentSize.height - arrowImage.size.height) / 2.0)), size: arrowImage.size)
+                if item.isSelected != nil {
+                    strongSelf.arrowNode.isHidden = true
+                    strongSelf.selectionNode.isHidden = false
+                    strongSelf.selectionNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 34.0, y: floorToScreenPixels((contentSize.height - selectionLayout.size.height) / 2.0)), size: CGSize(width: 34.0, height: selectionLayout.size.height))
+                } else {
+                    strongSelf.arrowNode.isHidden = false
+                    strongSelf.selectionNode.isHidden = true
+                    if let arrowImage = strongSelf.arrowNode.image {
+                        strongSelf.arrowNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 7.0 - arrowImage.size.width, y: floorToScreenPixels((contentSize.height - arrowImage.size.height) / 2.0)), size: arrowImage.size)
+                    }
                 }
 
                 strongSelf.highlightedBackgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: -UIScreenPixel), size: CGSize(width: params.width, height: contentSize.height + UIScreenPixel))
