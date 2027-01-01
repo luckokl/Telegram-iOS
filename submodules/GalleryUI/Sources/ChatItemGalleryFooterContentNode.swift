@@ -186,7 +186,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         displayPictureInPictureButton: Bool,
         settingsButtonState: SettingsButtonState?,
         displayTextRecognitionButton: Bool,
-        displayStickersButton: Bool
+        displayStickersButton: Bool,
+        displayDownloadButton: Bool
     )?
     
     private var codeHighlightState: (id: EngineMessage.Id, specs: [CachedMessageSyntaxHighlight.Spec], disposable: Disposable)?
@@ -197,6 +198,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     var setPlayRate: ((Double) -> Void)?
     var toggleFullscreen: (() -> Void)?
     var fetchControl: (() -> Void)?
+    /// Latest known fetch status of the current video, kept separately from `content` (which drops it in
+    /// `.playback`) so the download button never toggles `fetchControl` into cancelling an active download.
+    var downloadFetchStatus: EngineMediaResource.FetchStatus?
     
     var interacting: ((Bool) -> Void)?
     
@@ -231,6 +235,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                         self.statusButtonNode.isHidden = true
                         self.statusNode.isHidden = true
                     case let .fetch(status, seekable):
+                        self.downloadFetchStatus = status
                         self.currentIsPaused = true
                         self.hasSeekControls = seekable && !self.isAd
                     
@@ -877,7 +882,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                 displayPictureInPictureButton: false,
                 settingsButtonState: nil,
                 displayTextRecognitionButton: false,
-                displayStickersButton: false
+                displayStickersButton: false,
+                displayDownloadButton: false
             )
         }
         
@@ -898,6 +904,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     }
     
     func setMessage(_ message: EngineRawMessage, mediaSubject: GalleryMediaSubject? = nil, displayInfo: Bool = true, translateToLanguage: String? = nil, peerIsCopyProtected: Bool = false, displayPictureInPictureButton: Bool = false, settingsButtonState: SettingsButtonState? = nil, displayTextRecognitionButton: Bool = false, displayStickersButton: Bool = false, animated: Bool = false) {
+        if self.currentMessage?.id != message.id {
+            self.downloadFetchStatus = nil
+        }
         self.currentMessage = message
         self.mediaSubject = mediaSubject
         
@@ -1112,6 +1121,18 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
 
             displayActionButton = canShare
             displayEditButton = canEdit
+
+            // Bottom-left download button: videos only, and only where sharing is allowed (canShare already
+            // excludes secret media, copy-protected / paid content, ads and non-regular namespaces). HLS
+            // streams have no single file to fetch, so they never show it.
+            var isHLSVideo = false
+            for media in message.effectiveMedia {
+                if let file = media as? TelegramMediaFile, file.isVideo, NativeVideoContent.isHLSVideo(file: file) {
+                    isHLSVideo = true
+                    break
+                }
+            }
+            let displayDownloadButton = isVideo && canShare && !isHLSVideo && !message.containsSecretMedia && message.adAttribute == nil
             
             if let adAttribute = message.adAttribute {
                 if self.buttonNode == nil {
@@ -1145,7 +1166,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                 displayPictureInPictureButton: displayPictureInPictureButton,
                 settingsButtonState: settingsButtonState,
                 displayTextRecognitionButton: displayTextRecognitionButton,
-                displayStickersButton: displayStickersButton
+                displayStickersButton: displayStickersButton,
+                displayDownloadButton: displayDownloadButton
             )
             
             self.requestLayout?(animated ? .animated(duration: 0.4, curve: .spring) : .immediate)
@@ -1387,6 +1409,19 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         var centerControlItems: [GlassControlGroupComponent.Item] = []
         
         if let buttonsState = self.buttonsState {
+            if buttonsState.displayDownloadButton {
+                leftControlItems.append(GlassControlGroupComponent.Item(
+                    id: AnyHashable("download"),
+                    content: .icon("Chat/Context Menu/Download"),
+                    action: { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        self.downloadButtonPressed()
+                    },
+                    accessibilityLabel: self.strings.WebBrowser_Download_Download
+                ))
+            }
             if buttonsState.displayActionButton {
                 leftControlItems.append(GlassControlGroupComponent.Item(
                     id: AnyHashable("forward"),
@@ -2344,6 +2379,36 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     
     @objc private func statusPressed() {
         self.fetchControl?()
+    }
+
+    private func presentDownloadToast(_ text: String) {
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        let undoController = UndoOverlayController(presentationData: presentationData, content: .copy(text: text), elevatedLayout: true, animateInAsReplacement: false, appearance: UndoOverlayController.Appearance(isBlurred: true), action: { _ in true })
+        self.controllerInteraction?.presentController(undoController, nil)
+    }
+
+    /// Bottom-left download button. `fetchControl` is a toggle (Fetching -> cancel), so it is only invoked
+    /// from Remote/Paused; while Fetching a tap just reports progress and never cancels, and once Local it
+    /// reports that the video is already downloaded.
+    private func downloadButtonPressed() {
+        var status = self.downloadFetchStatus
+        if status == nil, case let .fetch(fetchStatus, _) = self.content {
+            status = fetchStatus
+        }
+        guard let status else {
+            self.presentDownloadToast("正在准备下载…")
+            return
+        }
+        switch status {
+        case .Remote, .Paused:
+            self.fetchControl?()
+            self.presentDownloadToast("开始下载，可在设置「下载」里查看进度")
+        case let .Fetching(_, progress):
+            let percent = Int((max(0.0, min(1.0, progress)) * 100.0).rounded())
+            self.presentDownloadToast("正在下载 \(percent)%，可在设置「下载」里查看")
+        case .Local:
+            self.presentDownloadToast("已下载，可在设置「下载」里查看")
+        }
     }
     
     func setFramePreviewImageIsLoading() {

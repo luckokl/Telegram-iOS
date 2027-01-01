@@ -155,12 +155,12 @@ extension PeerInfoScreenNode {
         case .dataAndStorage:
             push(dataAndStorageController(context: self.context))
         case .downloads:
-            push(dataAndStorageController(context: self.context))
+            push(downloadsListController(context: self.context))
         case .utilities:
             self.controller?.present(textAlertController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, title: "实用工具", text: "", actions: [
                 TextAlertAction(type: .genericAction, title: "消息翻译 / 语言", action: { [weak self] in self?.openSettings(section: .language) }),
                 TextAlertAction(type: .genericAction, title: "消息屏蔽 / 已屏蔽用户", action: { [weak self] in self?.openSettings(section: .privacyAndSecurity) }),
-                TextAlertAction(type: .genericAction, title: "下载加速 / 下载与存储", action: { [weak self] in self?.openSettings(section: .downloads) }),
+                TextAlertAction(type: .genericAction, title: "下载列表 / 下载加速", action: { [weak self] in self?.openSettings(section: .downloads) }),
                 TextAlertAction(type: .genericAction, title: "自定义 / 外观", action: { [weak self] in self?.openSettings(section: .appearance) }),
                 TextAlertAction(type: .genericAction, title: "自定义 / 贴纸与表情", action: { [weak self] in self?.openSettings(section: .stickers) }),
                 TextAlertAction(type: .genericAction, title: "隐私检测 / 隐私与安全", action: { [weak self] in self?.openSettings(section: .privacyAndSecurity) }),

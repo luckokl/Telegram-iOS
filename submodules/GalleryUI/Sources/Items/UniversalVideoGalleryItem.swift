@@ -1857,6 +1857,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     
                     strongSelf.isPaused = isPaused
                     strongSelf.fetchStatus = fetchStatus
+                    strongSelf.footerContentNode.downloadFetchStatus = fetchStatus.map { EngineMediaResource.FetchStatus($0) }
                     
                     if !item.hideControls {
                         strongSelf.statusNodeShouldBeHidden = strongSelf.ignorePauseStatus || (!initialBuffering && (strongSelf.didPause || !isPaused) && !fetching)
